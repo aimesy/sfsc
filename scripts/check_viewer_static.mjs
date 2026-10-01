@@ -33,16 +33,12 @@ assert.doesNotMatch(html, /PDF\/OCR keys|archived bytes\/OCR|Preview\/OCR/,
   'PDF storage and OCR availability must never be presented as one state');
 assert.doesNotMatch(html, /tentative[-]ruling/i,
   'viewer copy should spell tentative ruling without a hyphen, including adjectival uses');
-assert.match(html, /<link rel="terms-of-service" href="\.\/terms\.html">/,
-  'viewer should advertise the linked data terms');
-assert.match(html, /<a href="\.\/terms\.html"[^>]*>T&amp;Cs<\/a>/,
+assert.match(html, /<link rel="terms-of-service" href="https:\/\/amyc\.us\/terms">/,
+  'viewer should advertise the single data terms page');
+assert.match(html, /<a href="https:\/\/amyc\.us\/terms"[^>]*>T&amp;Cs<\/a>/,
   'viewer should expose only the quiet T&Cs footer link');
-assert.match(terms, /Version 0\.2\. Effective October 1, 2026\./,
-  'terms page should identify the active version');
-assert.match(terms, /I claim no ownership in official court records, government works[\s\S]*A fact, figure, or record you obtain independently from its source record is outside these terms\./,
-  'terms must preserve the legal status of source records and facts');
-assert.match(terms, /commercial artificial intelligence or machine learning system/,
-  'terms must retain the commercial AI license boundary');
+assert.match(terms, /<meta http-equiv="refresh" content="0; url=https:\/\/amyc\.us\/terms">/,
+  'terms.html should redirect old links to the single data terms page');
 assert.match(html, /let caseDirectoryLoadPromise = null;[\s\S]*?if \(!caseDirectoryLoadPromise\)[\s\S]*?await caseDirectoryLoadPromise;/,
   'case-directory source selection should be single-flight during startup');
 assert.doesNotMatch(html, /caseDirectoryUseRaw|caseDirectoryRawBase/,

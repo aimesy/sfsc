@@ -1391,4 +1391,4 @@ are used for this public coverage summary._
 
 </details>
 
-[T&Cs](https://sfsc.amyc.us/terms.html)
+[T&Cs](https://amyc.us/terms)
