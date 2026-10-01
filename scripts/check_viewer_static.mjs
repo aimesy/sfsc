@@ -37,9 +37,9 @@ assert.match(html, /<link rel="terms-of-service" href="\.\/terms\.html">/,
   'viewer should advertise the linked data terms');
 assert.match(html, /<a href="\.\/terms\.html"[^>]*>T&amp;Cs<\/a>/,
   'viewer should expose only the quiet T&Cs footer link');
-assert.match(terms, /Version 0\.1\. Effective August 22, 2026\./,
+assert.match(terms, /Version 0\.2\. Effective October 1, 2026\./,
   'terms page should identify the active version');
-assert.match(terms, /I claim no ownership in facts, official court records, government works/,
+assert.match(terms, /I claim no ownership in official court records, government works[\s\S]*A fact, figure, or record you obtain independently from its source record is outside these terms\./,
   'terms must preserve the legal status of source records and facts');
 assert.match(terms, /commercial artificial intelligence or machine learning system/,
   'terms must retain the commercial AI license boundary');
