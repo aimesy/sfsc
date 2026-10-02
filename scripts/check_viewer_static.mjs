@@ -66,7 +66,6 @@ const clerkCategoryBuilder = fs.readFileSync(new URL('./index_clerk_categories.m
 const judgeFacetBuilder = fs.readFileSync(new URL('./index_judges_cases.mjs', import.meta.url), 'utf8')
   .replace(/\r\n?/g, '\n');
 const pagesWorkflow = fs.readFileSync(new URL('../.github/workflows/pages.yml', import.meta.url), 'utf8');
-const themeSync = fs.readFileSync(new URL('./sync-theme-ref.mjs', import.meta.url), 'utf8');
 const profileRouteBuilder = fs.readFileSync(new URL('./build_entity_profile_route_shards.mjs', import.meta.url), 'utf8');
 
 const directProfileResolverStart = html.indexOf('  async function loadEntityProfileRecordByKey(kind, key, loadSession = null)');
@@ -682,28 +681,19 @@ const sharedThemeAssets = new Set([
   'font-system.js',
 ]);
 const sharedThemeRefs = [...html.matchAll(
-  /https:\/\/cdn\.jsdelivr\.net\/gh\/aimesy\/themes(?:@([^/"']+))?\/src\/([^"'?<>\s]+)/g,
+  /https:\/\/aimesy\.github\.io\/themes\/src\/([^"'?<>\s]+)/g,
 )];
 assert.equal(sharedThemeRefs.length, sharedThemeAssets.size,
   'viewer should reference each shared theme asset exactly once');
 assert.deepEqual(
-  new Set(sharedThemeRefs.map((match) => match[2])),
+  new Set(sharedThemeRefs.map((match) => match[1])),
   sharedThemeAssets,
-  'viewer should reference the complete shared theme asset set',
-);
-assert.ok(
-  sharedThemeRefs.every((match) => /^[0-9a-f]{40}$/.test(match[1] || '')),
-  'shared theme assets must use immutable full commit SHAs',
-);
-assert.equal(
-  new Set(sharedThemeRefs.map((match) => match[1])).size,
-  1,
-  'all shared theme assets must use the same commit SHA',
+  'viewer should load the complete shared theme asset set from https://aimesy.github.io/themes/src/',
 );
 assert.doesNotMatch(
   html,
-  /https:\/\/cdn\.jsdelivr\.net\/gh\/aimesy\/themes(?:@(?:master|main|latest))?\/src\//i,
-  'viewer must not use mutable or unversioned shared theme references',
+  /cdn\.jsdelivr\.net\/gh\/aimesy\/themes/i,
+  'viewer must load the shared theme from the hosted GitHub Pages copy, not jsDelivr',
 );
 assert.match(html, /class="cs-status-strip amyc-theme-bar"/,
   'Case Archive status strip should use the shared theme bar');
@@ -713,10 +703,6 @@ assert.equal((html.match(/\bdata-theme-toggle\b/g) || []).length, 3,
   'Case Archive, Statistics, and Tentatives status bars should provide a theme toggle');
 assert.doesNotMatch(html, /const baseNames = \{\s*mist: 'Mist'/,
   'viewer should rely on the shared theme runtime for brightness-aware labels');
-for (const asset of sharedThemeAssets) {
-  assert.ok(themeSync.includes(`'${asset}'`),
-    `shared theme sync should cover ${asset}`);
-}
 assert.match(
   pagesWorkflow,
   /Check viewer static contracts[\s\S]*node scripts\/check_viewer_static\.mjs[\s\S]*Materialize slim site directory/,
