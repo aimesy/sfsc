@@ -166,6 +166,14 @@ jobs:
           if [ -z "$CLOUDFLARE_API_TOKEN" ]; then echo "::error::The CLOUDFLARE_API_KEY secret is empty."; missing=1; fi
           if [ -z "$SFSC_DATA_ACCESS" ]; then echo "::error::The SFSC_DATA_ACCESS secret is empty."; missing=1; fi
           exit "$missing"
+      - name: Free runner disk space
+        # The build ran out of disk on 2026-10-03 during the facet indexes
+        # (two data checkouts plus a 4.5 GB site). These preinstalled
+        # toolchains are never used here.
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift
+          df -h /
       - name: Check live-count semantics
         run: python3 scripts/check_live_count_metrics.py
       - uses: actions/setup-node@v4
@@ -632,15 +640,41 @@ jobs:
             --ranking-dir _data_repo/data/judgment-rankings \
             --output-dir _site/data/judgment-search
 
+      # The release repositories are private, so every OCR download is a
+      # GitHub REST call (about 1,500 per build), and GitHub allows 5,000 an
+      # hour across every token on the account. The output depends only on
+      # the OCR index and the materializer, so it is cached under their hashes
+      # and downloaded again only when either changes.
+      - name: Key the OCR text cache
+        id: ocr-key
+        shell: bash
+        run: |
+          if [ -s _site/archive/ocr-index.json ]; then
+            index=$(sha256sum _site/archive/ocr-index.json | cut -c1-64)
+            script=$(cat scripts/materialize_pages_ocr.py | sha256sum | cut -c1-16)
+            echo "key=pages-ocr-v1-$index-$script" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Restore OCR text from an earlier build
+        id: ocr-cache
+        if: steps.ocr-key.outputs.key != ''
+        uses: actions/cache/restore@v4
+        with:
+          path: _site/data/ocr
+          key: ${{ steps.ocr-key.outputs.key }}
+
       - name: Materialize verified OCR text from existing release assets
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.SFSC_DATA_TOKEN }}
           SFSC_RELEASE_REPOSITORY_ALIASES: ${{ secrets.SFSC_RELEASE_REPOSITORY_ALIASES }}
+          OCR_CACHE_HIT: ${{ steps.ocr-cache.outputs.cache-hit }}
         run: |
           set -euo pipefail
           python3 scripts/test_materialize_pages_ocr.py
-          if [ -s _site/archive/ocr-index.json ]; then
+          if [ "$OCR_CACHE_HIT" = true ]; then
+            echo "OCR text restored from cache: $(find _site/data/ocr -type f | wc -l) sidecars."
+          elif [ -s _site/archive/ocr-index.json ]; then
             python3 scripts/materialize_pages_ocr.py \
               --index _site/archive/ocr-index.json \
               --output-dir _site/data/ocr \
@@ -648,6 +682,13 @@ jobs:
           else
             echo "No OCR index is present in this data snapshot."
           fi
+
+      - name: Save OCR text for later builds
+        if: steps.ocr-key.outputs.key != '' && steps.ocr-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: _site/data/ocr
+          key: ${{ steps.ocr-key.outputs.key }}
 
       - name: Build keyed attorney judgment summaries
         shell: bash
@@ -902,6 +943,7 @@ jobs:
             _site/data/estate_events.parquet
           rm -rf _site/data/judgments/parquet _site/data/judgments/shards
           du -sh _site
+          df -h /
 
       - name: Fit the site to the Worker's static asset limits
         # 20,000 files per Worker version and 25 MiB per file on the Free
