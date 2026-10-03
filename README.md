@@ -53,6 +53,13 @@ answers only the site itself (by `Origin`, by `Sec-Fetch-Site: same-origin`,
 or by `Referer`), limits each IP address to 600 requests a minute, and marks
 every answer `X-Robots-Tag: noindex`. The amyc.us home page may also read
 `/data/manifest.json`, `/data/case-table-stats.json` and `/LIVE.md` with CORS.
+
+The `criminal-statute-originals-2026-06-22` release is absent from GitHub as of
+October 3, 2026. Its PDF control is hidden; the citation and source metadata
+remain. Restore the release and verify the PDF through the data Worker before
+restoring the control. An existing PDF in `docs-2026-08-08` also returns 404
+through the Worker; check `SFSC_DATA_ACCESS` access to `aimesy/sfsc` before
+assuming that a successful deployment has verified document access.
 `robots.txt` in this repository is the site's robots policy, published as is.
 
 Workers static assets allow 20,000 files per version and 25 MiB per file.

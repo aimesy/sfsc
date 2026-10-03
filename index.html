@@ -25315,7 +25315,10 @@ import {
 
   function criminalChargeCitationHtml(row) {
     const citation = cleanBr(row.citation || row.code || '');
-    const href = safeHttpHref(dataWorkerHref(row.url));
+    // This release is absent from GitHub (verified October 3, 2026).
+    // Preserve the citation and source metadata without exposing a dead PDF control.
+    const missingArchive = /\/criminal-statute-originals-2026-06-22\/73Vol1_Chapters\.pdf(?:#|$)/.test(String(row.url || ''));
+    const href = missingArchive ? '' : safeHttpHref(dataWorkerHref(row.url));
     if (citation && href) {
       const versionStatus = cleanBr(row.url_version_status);
       const title = versionStatus === 'historical_version_at_filing'

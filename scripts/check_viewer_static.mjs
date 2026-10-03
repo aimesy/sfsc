@@ -1657,6 +1657,13 @@ assert.match(pagesWorkflow, /node scripts\/test_build_attorney_judgment_profiles
     `${html.slice(citationStart, citationEnd)}\nreturn criminalChargeCitationHtml;`)(dataWorkerHref, linkRel, (v) => v || '', (v) => v || '', (v) => String(v));
   assert.match(citation({ citation: 'PC 415', url: 'https://github.com/aimesy/sfsc/releases/download/t/statute.pdf#page=2' }),
     /sfsc-data\.amyc\.us\/aimesy\/sfsc\/releases\/download\/t\/statute\.pdf#page=2" target="_blank" rel="noopener"/);
+  assert.equal(citation({
+    citation: 'HS 11351',
+    url: 'https://github.com/aimesy/sfsc/releases/download/criminal-statute-originals-2026-06-22/73Vol1_Chapters.pdf#page=2174',
+    current_url: 'https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml?sectionNum=11351.&lawCode=HSC',
+    url_version_status: 'historical_version_at_filing',
+  }), '<span class="mono">HS 11351</span>',
+  'a missing historical archive must not expose a dead link or substitute current law');
 
   const historyStart = html.indexOf('  function renderCaseVersionHistory(rows) {');
   const historyEnd = html.indexOf('  async function hydrateCaseVersionHistory(rec) {', historyStart);
