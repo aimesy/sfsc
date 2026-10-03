@@ -833,7 +833,9 @@ const CASE_STATUS_URLS = {
 const CASE_STATUS_WARN_STYLE_ID = 'sfsc-case-status-style';
 const SFSC_DATA_REPO = 'aimesy/sfsc-data';
 const SFSC_DATA_BRANCH = 'master';
-const SFSC_DATA_RAW_BASE = `https://raw.githubusercontent.com/${SFSC_DATA_REPO}/${SFSC_DATA_BRANCH}/`;
+// aimesy/sfsc-data is private; the viewer reads it through the data Worker
+// (worker/, README "Data Worker"), whose URLs mirror raw.githubusercontent.com.
+const SFSC_DATA_RAW_BASE = `https://sfsc-data.amyc.us/${SFSC_DATA_BRANCH}/`;
 const CASE_JSON_ROOTS = ['', SFSC_DATA_RAW_BASE];
 const caseStatusRecordCache = new Map();
 const caseStatusFetchCache = new Map();

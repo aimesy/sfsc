@@ -11679,7 +11679,9 @@ const STATISTICS_JUDGMENTS_URL = 'data/judgment-rankings.json';
 const STATISTICS_JUDGMENT_MATTER_FACETS_URL = 'data/judgment-matter-facets.json';
 const STATISTICS_JUDGMENT_SEARCH_URL = 'data/judgment-search/manifest.json';
 const STATISTICS_CASE_CATEGORIES_URL = 'data/case-category-statistics.json';
-const STATISTICS_DATA_RAW_BASE = 'https://raw.githubusercontent.com/aimesy/sfsc-data/master/';
+// aimesy/sfsc-data is private; the viewer reads it through the data Worker
+// (worker/, README "Data Worker"), whose URLs mirror raw.githubusercontent.com.
+const STATISTICS_DATA_RAW_BASE = 'https://sfsc-data.amyc.us/master/';
 const STATISTICS_TABLE_SCHEMA = Object.freeze({
   Dataset: 'string', Category: 'string', Cases: 'integer', 'Tentative rulings': 'integer',
   'Case type': 'string', Judge: 'string', 'Department / courtroom': 'string',
@@ -14880,7 +14882,7 @@ import {
   documentHasArchivedBytes,
   normalizeCaseVersionHistory,
   isCriminalCaseRecord,
-} from './assets/js/case-data.js?v=20260721-document-capture-state';
+} from './assets/js/case-data.js?v=20261003-data-worker';
 import {
   caseDirectoryCapturedCount,
   caseDirectoryDiscoveredCount,
@@ -14907,7 +14909,7 @@ import {
 import {
   hydrateJudgmentPanels,
   judgmentPanelShell,
-} from './assets/js/judgments.js?v=20260722-schema4-evidence';
+} from './assets/js/judgments.js?v=20261003-data-worker';
 
 (() => {
   'use strict';
@@ -15002,9 +15004,34 @@ import {
   const REPO = 'aimesy/sfsc';
   const DATA_REPO = 'aimesy/sfsc-data';
   const DATA_BRANCHES = ['master'];
-  const DATA_RAW_BASES = DATA_BRANCHES.map((branch) =>
-    `https://raw.githubusercontent.com/${DATA_REPO}/${branch}/`);
+  // aimesy/sfsc-data and the document releases are private. The viewer reads
+  // them through the data Worker (worker/, README "Data Worker"), whose URLs
+  // mirror raw.githubusercontent.com and github.com release downloads.
+  const DATA_WORKER_ROOT = 'https://sfsc-data.amyc.us/';
+  const DATA_WORKER_RELEASE_REPOS = ['aimesy/sfsc-data', 'aimesy/sfsc'];
+  const DATA_RAW_BASES = DATA_BRANCHES.map((branch) => `${DATA_WORKER_ROOT}${branch}/`);
   const DATA_RAW_BASE = DATA_RAW_BASES[0];
+
+  // A release download; those in the private repositories go through the data Worker.
+  function releaseDownloadHref(repo, tag, asset) {
+    const path = `${repo}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(asset)}`;
+    return DATA_WORKER_RELEASE_REPOS.includes(repo) ? `${DATA_WORKER_ROOT}${path}` : `https://github.com/${path}`;
+  }
+
+  // A record can carry a direct GitHub URL into the private repositories.
+  function dataWorkerHref(href) {
+    const text = String(href || '');
+    const raw = /^https:\/\/raw\.githubusercontent\.com\/aimesy\/sfsc-data\/(.+)$/.exec(text);
+    if (raw) return `${DATA_WORKER_ROOT}${raw[1]}`;
+    const release = /^https:\/\/github\.com\/(aimesy\/sfsc(?:-data)?)\/releases\/download\/(.+)$/.exec(text);
+    if (release && DATA_WORKER_RELEASE_REPOS.includes(release[1])) return `${DATA_WORKER_ROOT}${release[1]}/releases/download/${release[2]}`;
+    return text;
+  }
+
+  // A link into the data Worker keeps the Referer the Worker checks.
+  function linkRel(href) {
+    return String(href || '').startsWith(DATA_WORKER_ROOT) ? 'noopener' : 'noopener noreferrer';
+  }
   const CASE_JSON_ROOTS = ['', ...DATA_RAW_BASES];
 
   function caseJsonShardPath(safe) {
@@ -15800,7 +15827,7 @@ import {
           tmp.remove();
           setTimeout(() => URL.revokeObjectURL(blobUrl), 30000);
         } catch (err) {
-          window.open(href, '_blank', 'noopener,noreferrer');
+          window.open(href, '_blank', linkRel(href) === 'noopener' ? 'noopener' : 'noopener,noreferrer');
         }
       });
     });
@@ -16782,7 +16809,9 @@ import {
       let lastError = null;
       for (const path of caseJsonPaths(safe)) {
         for (const branch of DATA_BRANCHES) {
-          const url = `https://api.github.com/repos/${DATA_REPO}/commits?sha=${encodeURIComponent(branch)}&path=${encodeURIComponent(path)}&per_page=20`;
+          // The data Worker answers the commits on master that changed this path.
+          if (branch !== 'master') continue;
+          const url = `${DATA_WORKER_ROOT}history/${path.split('/').map(encodeURIComponent).join('/')}`;
           try {
             const res = await fetch(url, {
               cache: 'no-cache',
@@ -21126,10 +21155,10 @@ import {
 
   function docAssetHref(d) {
     if (!d) return '';
-    if (d.archive_url) return safeHttpHref(d.archive_url);
-    if (d.object_url) return safeHttpHref(d.object_url);
-    if (d.asset_url) return safeHttpHref(d.asset_url);
-    if (d.release_url) return safeHttpHref(d.release_url);
+    if (d.archive_url) return safeHttpHref(dataWorkerHref(d.archive_url));
+    if (d.object_url) return safeHttpHref(dataWorkerHref(d.object_url));
+    if (d.asset_url) return safeHttpHref(dataWorkerHref(d.asset_url));
+    if (d.release_url) return safeHttpHref(dataWorkerHref(d.release_url));
     if (d.object_path) {
       return safeHttpHref(`${DATA_RAW_BASE}${String(d.object_path).split('/').map(encodeURIComponent).join('/')}`);
     }
@@ -21138,7 +21167,7 @@ import {
       : REPO;
     const releaseAsset = d.asset_name || d.release_asset;
     if (d.release_tag && releaseAsset) {
-      return safeHttpHref(`https://github.com/${releaseRepo}/releases/download/${encodeURIComponent(d.release_tag)}/${encodeURIComponent(releaseAsset)}`);
+      return safeHttpHref(releaseDownloadHref(releaseRepo, d.release_tag, releaseAsset));
     }
     return '';
   }
@@ -21172,7 +21201,7 @@ import {
     const archiveHref = docArchiveHref(d);
     const sourceHref = docSourceHref(d);
     if (archiveHref) {
-      parts.push(`<a class="cs-action-btn" href="${esc(archiveHref)}" target="_blank" rel="noopener noreferrer"${archivedDownloadAttrs(d, opts.rec || currentCaseRecord, opts)}>Open PDF</a>`);
+      parts.push(`<a class="cs-action-btn" href="${esc(archiveHref)}" target="_blank" rel="${linkRel(archiveHref)}"${archivedDownloadAttrs(d, opts.rec || currentCaseRecord, opts)}>Open PDF</a>`);
     }
     if (sourceHref && (!archiveHref || normalizedHref(sourceHref) !== normalizedHref(archiveHref))) {
       parts.push(`<a class="cs-action-btn" href="${esc(sourceHref)}" target="_blank" rel="noopener noreferrer">Open source</a>`);
@@ -26897,7 +26926,7 @@ import {
     const sourceUrl = docSourceHref(d);
     if (archiveUrl) {
       const url = archiveUrl;
-      let h = `<a class="cs-doc-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer"${archivedDownloadAttrs(d)}>${desc}</a>`;
+      let h = `<a class="cs-doc-link" href="${esc(url)}" target="_blank" rel="${linkRel(url)}"${archivedDownloadAttrs(d)}>${desc}</a>`;
       const tail = [];
       if (d.filed) tail.push(fmtDate(d.filed));
       if (d.bytes_len) tail.push(fmtBytes(d.bytes_len));
@@ -31027,13 +31056,31 @@ import {
     }
   };
   const SB_RELEASE_REPO = 'aimesy/sfsc';
-  const SB_DATA_RAW_BASE = 'https://raw.githubusercontent.com/aimesy/sfsc-data/master/';
+  // The private repositories, read through the data Worker (worker/, README "Data Worker").
+  const SB_DATA_WORKER_ROOT = 'https://sfsc-data.amyc.us/';
+  const SB_DATA_WORKER_RELEASE_REPOS = ['aimesy/sfsc-data', 'aimesy/sfsc'];
+  const SB_DATA_RAW_BASE = `${SB_DATA_WORKER_ROOT}master/`;
+  function sbReleaseDownloadHref(repo, tag, asset) {
+    const path = `${repo}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(asset)}`;
+    return SB_DATA_WORKER_RELEASE_REPOS.includes(repo) ? `${SB_DATA_WORKER_ROOT}${path}` : `https://github.com/${path}`;
+  }
+  function sbDataWorkerHref(href) {
+    const text = String(href || '');
+    const raw = /^https:\/\/raw\.githubusercontent\.com\/aimesy\/sfsc-data\/(.+)$/.exec(text);
+    if (raw) return `${SB_DATA_WORKER_ROOT}${raw[1]}`;
+    const release = /^https:\/\/github\.com\/(aimesy\/sfsc(?:-data)?)\/releases\/download\/(.+)$/.exec(text);
+    if (release && SB_DATA_WORKER_RELEASE_REPOS.includes(release[1])) return `${SB_DATA_WORKER_ROOT}${release[1]}/releases/download/${release[2]}`;
+    return text;
+  }
+  function sbLinkRel(href) {
+    return String(href || '').startsWith(SB_DATA_WORKER_ROOT) ? 'noopener' : 'noopener noreferrer';
+  }
   function sbArchiveHref(doc) {
     if (!doc) return '';
-    if (doc.archive_url && sbSafeHttpHref(doc.archive_url)) return sbSafeHttpHref(doc.archive_url);
-    if (doc.object_url && sbSafeHttpHref(doc.object_url)) return sbSafeHttpHref(doc.object_url);
-    if (doc.asset_url && sbSafeHttpHref(doc.asset_url)) return sbSafeHttpHref(doc.asset_url);
-    if (doc.release_url && sbSafeHttpHref(doc.release_url)) return sbSafeHttpHref(doc.release_url);
+    if (doc.archive_url && sbSafeHttpHref(doc.archive_url)) return sbSafeHttpHref(sbDataWorkerHref(doc.archive_url));
+    if (doc.object_url && sbSafeHttpHref(doc.object_url)) return sbSafeHttpHref(sbDataWorkerHref(doc.object_url));
+    if (doc.asset_url && sbSafeHttpHref(doc.asset_url)) return sbSafeHttpHref(sbDataWorkerHref(doc.asset_url));
+    if (doc.release_url && sbSafeHttpHref(doc.release_url)) return sbSafeHttpHref(sbDataWorkerHref(doc.release_url));
     if (doc.object_path) {
       return sbSafeHttpHref(`${SB_DATA_RAW_BASE}${String(doc.object_path).split('/').map(encodeURIComponent).join('/')}`);
     }
@@ -31042,7 +31089,7 @@ import {
       : SB_RELEASE_REPO;
     const releaseAsset = doc.asset_name || doc.release_asset;
     if (doc.release_tag && releaseAsset) {
-      return sbSafeHttpHref(`https://github.com/${releaseRepo}/releases/download/${encodeURIComponent(doc.release_tag)}/${encodeURIComponent(releaseAsset)}`);
+      return sbSafeHttpHref(sbReleaseDownloadHref(releaseRepo, doc.release_tag, releaseAsset));
     }
     return '';
   }
@@ -31086,7 +31133,7 @@ import {
   }
   function sbOcrPdfHref(doc) {
     const meta = sbOcrPdfMeta(doc);
-    const direct = sbSafeHttpHref(meta.url) || sbSafeHttpHref(meta.object_url);
+    const direct = sbSafeHttpHref(sbDataWorkerHref(meta.url)) || sbSafeHttpHref(sbDataWorkerHref(meta.object_url));
     if (direct) return direct;
     const objectHref = sbDataRawHref(meta.object_path);
     if (objectHref) return objectHref;
@@ -31094,7 +31141,7 @@ import {
       ? String(meta.release_repo)
       : SB_RELEASE_REPO;
     if (meta.release_tag && meta.asset_name) {
-      return sbSafeHttpHref(`https://github.com/${releaseRepo}/releases/download/${encodeURIComponent(meta.release_tag)}/${encodeURIComponent(meta.asset_name)}`);
+      return sbSafeHttpHref(sbReleaseDownloadHref(releaseRepo, meta.release_tag, meta.asset_name));
     }
     return '';
   }
@@ -31114,12 +31161,13 @@ import {
 	    const safe = sbSafeHttpHref(href);
 	    return !!(safe && (
 	      /^https:\/\/raw\.githubusercontent\.com\//i.test(safe)
+	      || safe.startsWith(SB_DATA_WORKER_ROOT)
 	      || safe.startsWith(location.origin + '/')
 	    ));
 	  }
 	  function sbPdfFetchHref(doc) {
 	    const meta = sbOcrPdfMeta(doc);
-	    const href = sbSafeHttpHref(meta.url) || sbSafeHttpHref(meta.object_url) || sbDataRawHref(meta.object_path);
+	    const href = sbSafeHttpHref(sbDataWorkerHref(meta.url)) || sbSafeHttpHref(sbDataWorkerHref(meta.object_url)) || sbDataRawHref(meta.object_path);
 	    if (sbCanPdfJsFetch(href)) return href;
 	    const archive = sbArchiveHref(doc);
 	    if (sbCanPdfJsFetch(archive)) return archive;
@@ -31147,7 +31195,7 @@ import {
     return '<svg class="cs-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.07 0l2.12-2.12a5 5 0 0 0-7.07-7.07L10.9 5.03"></path><path d="M14 11a5 5 0 0 0-7.07 0L4.81 13.12a5 5 0 0 0 7.07 7.07l1.22-1.22"></path></svg>';
   }
   function sbIconAction(href, label, icon, attrs = '') {
-    return `<a class="cs-action-btn is-icon" href="${sbEsc(href)}" target="_blank" rel="noopener noreferrer" title="${sbEsc(label)}" aria-label="${sbEsc(label)}"${attrs}>${sbActionIcon(icon)}</a>`;
+    return `<a class="cs-action-btn is-icon" href="${sbEsc(href)}" target="_blank" rel="${sbLinkRel(href)}" title="${sbEsc(label)}" aria-label="${sbEsc(label)}"${attrs}>${sbActionIcon(icon)}</a>`;
   }
   function sbDocTagsHtml(doc) {
     const tags = Array.isArray(doc?.tags) ? doc.tags : [];
@@ -31220,7 +31268,7 @@ import {
           tmp.remove();
           setTimeout(() => URL.revokeObjectURL(blobUrl), 30000);
         } catch {
-          window.open(href, '_blank', 'noopener,noreferrer');
+          window.open(href, '_blank', sbLinkRel(href) === 'noopener' ? 'noopener' : 'noopener,noreferrer');
         }
       });
     });

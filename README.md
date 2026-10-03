@@ -34,6 +34,98 @@ are not court findings.
 SFSC is an independent public record archive. It is not affiliated with or
 operated by the San Francisco Superior Court.
 
+## Hosting
+
+This repository and `aimesy/sfsc-data` are private, and GitHub Pages cannot
+serve a private repository on this account's plan, so both are served by
+Cloudflare Workers on the account's Free plan.
+
+`.github/workflows/pages.yml` builds the slim site (`_site`) as before, from
+the data snapshot named by `SFSC_DATA_REPOSITORY` plus the case directory from
+`aimesy/sfsc-data`, and runs on every push to `master`, on each
+`sfsc-data-updated` dispatch, and by hand with a `data_ref`. It then deploys
+`_site` as the static assets of the Worker `sfsc` on `sfsc.amyc.us`
+(`site-worker/`). The viewer's own files are plain static assets. Every data
+path (`/data/*`, `/archive/*`, `/judges.json`) runs the Worker first: it
+answers only the site itself (by `Origin`, by `Sec-Fetch-Site: same-origin`,
+or by `Referer`), limits each IP address to 600 requests a minute, and marks
+every answer `X-Robots-Tag: noindex`. The amyc.us home page may also read
+`/data/manifest.json`, `/data/case-table-stats.json` and `/LIVE.md` with CORS.
+`robots.txt` in this repository is the site's robots policy, published as is.
+
+Workers static assets allow 20,000 files per version and 25 MiB per file.
+`scripts/prepare_worker_assets.mjs` stores each data file over 25 MiB as
+`<path>.gz`, which the Worker serves under the original name with
+`Content-Encoding: gzip`, and stops the deploy if any other file is too large
+or the site has too many files. The deploy of 2026-09-15 held 17,154 files.
+
+## Data Worker
+
+`worker/` is the Worker `sfsc-data` on `sfsc-data.amyc.us`. It holds a
+read-only GitHub token and serves the private data repository and the
+document releases to the viewer. Its URLs mirror GitHub's:
+
+| Path | Answer |
+|---|---|
+| `/master/<path>` | that file in `aimesy/sfsc-data` at `master`, cached for five minutes |
+| `/<commit>/<path>` | that file at that commit, cached for a year |
+| `/aimesy/sfsc-data/releases/download/<tag>/<name>.pdf` | a document released in `aimesy/sfsc-data` |
+| `/aimesy/sfsc/releases/download/<tag>/<name>.pdf` | a document released in this repository (a document without `release_repo`) |
+| `/history/<case JSON path>` | the last 20 commits that changed that case JSON, without e-mail addresses, cached for an hour |
+| `/ref` | the commit at `master` |
+| `/robots.txt` | disallows everything; every answer also carries `X-Robots-Tag: noindex` |
+
+`<path>` must be under `archive/` or `data/`; anything else is a 404. A
+document named by its SHA-256 is cached for 30 days. For a document, the
+Worker looks up the asset's id in the release's list (cached for a day, and
+looked up again at most every ten minutes when a name is missing), then
+fetches it from the signed URL the API redirects to, without the token.
+
+It has two entrypoints. The default one is uncached: it answers CORS
+preflights, refuses (403) any request whose `Origin`, or failing that
+`Referer`, is not `https://sfsc.amyc.us` (the home page `https://amyc.us` may
+read `/master/archive/case-directory/manifest.json` only), and limits each IP
+address to 600 requests a minute. It then sends the cached `Release`
+entrypoint a fresh request built from the path and `Range` alone. The default
+entrypoint must stay uncached, or a cache hit would skip the origin check and
+the rate limit.
+
+The viewer's links to documents keep the `Referer` the Worker checks, and
+pdf.js reads documents through it with CORS.
+
+GitHub's REST limit of 5,000 requests an hour is shared by every token on the
+account. Files come from `raw.githubusercontent.com`; only a document (one
+call, plus the release's asset list when it is not cached), a version history
+(one call) and `/ref` use the REST API, and every answer is cached.
+
+Secrets, in this repository's Actions secrets:
+
+- `SFSC_DATA_ACCESS`: a fine-grained GitHub token with read access to the
+  contents of `aimesy/sfsc-data` (and of this repository, for the documents
+  released here). The workflow stores it as the Worker secret `DATA_TOKEN`
+  and also uses it to check out the case directory.
+- `CLOUDFLARE_API_KEY`: a Cloudflare API token from the "Edit Cloudflare
+  Workers" template, limited to the account and the `amyc.us` zone. The
+  workflow hands it to Wrangler as `CLOUDFLARE_API_TOKEN` for both Workers.
+- `SFSC_DATA_REPOSITORY`, `SFSC_DATA_TOKEN` and
+  `SFSC_RELEASE_REPOSITORY_ALIASES` still feed the slim site build.
+
+The job `data-worker` deploys `worker/` only when it or the workflow changed
+(each deploy empties its cache), or on a manual run; the site deploy waits for
+it. On the Free plan the account has 100,000 Worker requests a day, shared by
+every Worker: each data file the site serves counts once, each file from
+`sfsc-data.amyc.us` twice, and a document three times on a cache miss. Past
+the limit Cloudflare answers error 1027 until midnight UTC; nothing is billed.
+Bot Fight Mode on `amyc.us` can challenge GitHub's runners, so the live checks
+after each deploy warn instead of failing on a challenge.
+
+Tests: `node scripts/test_data_worker.mjs`, `node scripts/test_site_worker.mjs`
+and `node scripts/test_prepare_worker_assets.mjs`. To run a Worker locally,
+put `DATA_TOKEN=<token>` in `worker/.dev.vars` (git ignores it) and run
+`npx wrangler@4 dev` in `worker/`; for the site, build `_site` and run it in
+`site-worker/`. On Windows, pass `--persist-to` a short path, or the local
+rate limiter fails on long paths.
+
 ## Case Record Archive
 
 Civil, criminal, probate, family, and other case records grouped by case-number prefix and scan state. Completed means every listed public document has archived bytes; core means the essential document set is captured; partial means some document bytes are captured; docket only means docket or summary rows are captured but document bytes are not; docket complete means the public docket has no document bytes to capture. Indexed, discovered, no-match, and restricted rows are visible terminal, backlog, or access states, not hidden records.

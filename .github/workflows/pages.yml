@@ -1,3 +1,9 @@
+# The name is kept from the GitHub Pages era so anything that looks this
+# workflow up by name still finds it. aimesy/sfsc is private and GitHub Pages
+# cannot serve a private repository on this plan, so the slim site is now a
+# Cloudflare Worker with static assets on sfsc.amyc.us (site-worker/), and the
+# private data repository is read through the sfsc-data Worker
+# (worker/, README "Data Worker" and "Hosting").
 name: Deploy slim GitHub Pages site
 
 on:
@@ -14,23 +20,129 @@ on:
 
 permissions:
   contents: read
-  actions: write
-  pages: write
-  id-token: write
 
 concurrency:
   group: sfsc-slim-pages-v4
   cancel-in-progress: false
 
 jobs:
+  # The data Worker at sfsc-data.amyc.us (worker/, README "Data Worker"). The
+  # site deploy waits for it, so a failed Worker deploy leaves the current
+  # site live. Each deploy empties the Worker's cache, so a data update never
+  # redeploys it, a push only when worker/ or this workflow changed, and a
+  # manual run always.
+  data-worker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    if: >-
+      ${{
+        github.repository == 'aimesy/sfsc' &&
+        (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') &&
+        (github.event_name != 'repository_dispatch' || github.event.client_payload.pages_ready == true || github.event.client_payload.pages_ready == 'true')
+      }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 20
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test the data Worker
+        run: node scripts/test_data_worker.mjs
+      - name: Decide whether the Worker changed
+        id: changed
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          deploy=true
+          if [ "$EVENT" = repository_dispatch ]; then
+            deploy=false
+          elif [ "$EVENT" = push ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            if git diff --quiet "$BEFORE" HEAD -- worker/ .github/workflows/pages.yml; then deploy=false; fi
+          fi
+          echo "deploy=$deploy" >> "$GITHUB_OUTPUT"
+          if [ "$deploy" = false ]; then echo "The data Worker and its cache stay as they are."; fi
+      - name: Check the deploy secrets
+        if: steps.changed.outputs.deploy == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_KEY }}
+          SFSC_DATA_ACCESS: ${{ secrets.SFSC_DATA_ACCESS }}
+        run: |
+          missing=0
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then echo "::error::The CLOUDFLARE_API_KEY secret is empty."; missing=1; fi
+          if [ -z "$SFSC_DATA_ACCESS" ]; then echo "::error::The SFSC_DATA_ACCESS secret is empty."; missing=1; fi
+          exit "$missing"
+      - name: Deploy the Worker with its GitHub token
+        if: steps.changed.outputs.deploy == 'true'
+        working-directory: worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_KEY }}
+          SFSC_DATA_ACCESS: ${{ secrets.SFSC_DATA_ACCESS }}
+        # The token reaches Wrangler in a private temporary file, never on a
+        # command line or in the log, and is uploaded with this version as the
+        # Worker secret DATA_TOKEN.
+        run: |
+          secrets="$RUNNER_TEMP/worker-secrets.env"
+          trap 'rm -f "$secrets"' EXIT
+          umask 077
+          printf 'DATA_TOKEN=%s\n' "$SFSC_DATA_ACCESS" > "$secrets"
+          npx --yes wrangler@4 deploy --secrets-file "$secrets"
+      - name: Check the live Worker
+        if: steps.changed.outputs.deploy == 'true'
+        # Retries while the custom domain's DNS record and certificate appear on
+        # the first deploy. DNS goes over HTTPS so a lookup cached before the
+        # record existed cannot stall the check. Bot Fight Mode on amyc.us
+        # challenges GitHub's runners before the Worker runs; a challenge means
+        # the Worker cannot be checked from here, so it warns and lets the
+        # deploy continue instead of failing.
+        run: |
+          base=https://sfsc-data.amyc.us
+          site=https://sfsc.amyc.us
+          body="$RUNNER_TEMP/body"
+          head="$RUNNER_TEMP/headers"
+          get() { curl -sS --max-time 120 --doh-url https://cloudflare-dns.com/dns-query -D "$head" -o "$body" -w '%{http_code}' "$@" || echo 000; }
+          challenged() { [ "$1" = 403 ] && grep -qi '^cf-mitigated: *challenge' "$head" 2>/dev/null; }
+          sha=""
+          for i in $(seq 1 36); do
+            code=$(get -H "Origin: $site" "$base/ref")
+            sha=$(cat "$body" 2>/dev/null || true)
+            if [ "$code" = 200 ] && [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then break; fi
+            if challenged "$code"; then
+              echo "::warning::Cloudflare challenged this runner (Bot Fight Mode), so the Worker cannot be checked from GitHub. Check it from a browser."
+              exit 0
+            fi
+            echo "attempt $i: /ref answered $code: $(head -c 160 "$body" 2>/dev/null | tr -d '\r\n')"
+            sha=""
+            sleep 10
+          done
+          if [ -z "$sha" ]; then echo "::error::$base/ref did not return a commit."; exit 1; fi
+          echo "master is at $sha"
+          manifest="archive/case-directory/manifest.json"
+          code=$(get -H "Origin: $site" "$base/$sha/$manifest")
+          if [ "$code" != 200 ]; then echo "::error::$base/$sha/$manifest answered $code with the site's Origin."; exit 1; fi
+          code=$(get "$base/$sha/$manifest")
+          if [ "$code" != 403 ]; then echo "::error::$base/$sha/$manifest answered $code without Origin or Referer; expected 403."; exit 1; fi
+          code=$(get -H "Origin: https://amyc.us" "$base/master/$manifest")
+          if [ "$code" != 200 ]; then echo "::error::$base/master/$manifest answered $code to the amyc.us home page."; exit 1; fi
+          # One archived document from the aimesy/sfsc releases (CGC24617294).
+          # The Worker's token needs Contents read on aimesy/sfsc for these.
+          asset="aimesy/sfsc/releases/download/docs-2026-08-08/12ff77f31e066b60f6d1a212e4db19f156e17685930f4718f9dd96dd5d89dd16.pdf"
+          code=$(get -r 0-1023 -H "Origin: $site" "$base/$asset")
+          if [ "$code" != 206 ] && [ "$code" != 200 ]; then
+            echo "::warning::A document in the aimesy/sfsc releases answered $code: $(head -c 160 "$body" 2>/dev/null | tr -d '\r\n'). Documents released there stay unreadable until SFSC_DATA_ACCESS can read aimesy/sfsc."
+          fi
+          echo "The Worker serves the data repository to the site and refuses other callers."
+
   build:
+    needs: data-worker
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
       contents: write
       actions: read
-      pages: write
-      id-token: write
     if: >-
       ${{
         github.repository == 'aimesy/sfsc' &&
@@ -45,6 +157,15 @@ jobs:
           # push, but fetching the repository's entire archive and tag history
           # makes this deployment step take many minutes.
           fetch-depth: 20
+      - name: Check the deploy secrets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_KEY }}
+          SFSC_DATA_ACCESS: ${{ secrets.SFSC_DATA_ACCESS }}
+        run: |
+          missing=0
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then echo "::error::The CLOUDFLARE_API_KEY secret is empty."; missing=1; fi
+          if [ -z "$SFSC_DATA_ACCESS" ]; then echo "::error::The SFSC_DATA_ACCESS secret is empty."; missing=1; fi
+          exit "$missing"
       - name: Check live-count semantics
         run: python3 scripts/check_live_count_metrics.py
       - uses: actions/setup-node@v4
@@ -52,6 +173,10 @@ jobs:
           node-version: '20'
       - name: Check viewer static contracts
         run: node scripts/check_viewer_static.mjs
+      - name: Test the site Worker and its asset preparation
+        run: |
+          node scripts/test_site_worker.mjs
+          node scripts/test_prepare_worker_assets.mjs
       - name: Check out data repo (Pages payload)
         uses: actions/checkout@v4
         with:
@@ -112,6 +237,8 @@ jobs:
       - name: Check out public case directory
         uses: actions/checkout@v4
         with:
+          # aimesy/sfsc-data is private; the data Worker's read-only token.
+          token: ${{ secrets.SFSC_DATA_ACCESS }}
           repository: aimesy/sfsc-data
           ref: ${{ github.event.client_payload.public_data_sha || github.event.client_payload.data_sha || 'master' }}
           path: _public_data_repo
@@ -150,7 +277,7 @@ jobs:
           token = os.environ.get("GITHUB_TOKEN", "")
           site = pathlib.Path("_site")
           source_root = pathlib.Path.cwd()
-          root_files = [".nojekyll", "CNAME", "index.html", "README.md", "tag_registry.json", "terms.html"]
+          root_files = [".nojekyll", "CNAME", "index.html", "README.md", "robots.txt", "tag_registry.json", "terms.html"]
           root_dirs = ["assets"]
           data_root_files = ["judges.json"]
           data_dirs = ["data"]
@@ -284,7 +411,10 @@ jobs:
                       return str(commit.get("sha") or "").strip().lower()
               return ""
 
-          sha = resolve_source_sha(source_ref)
+          # aimesy/sfsc is private and the data token need not read it. Every
+          # code file is copied from this checkout, so name its commit.
+          sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip().lower()
+          print(f"Product source {source_ref} is {sha[:12]} in this checkout", flush=True)
           data_sha = None
           data_resolution_errors = []
           data_ref_candidates = []
@@ -773,112 +903,49 @@ jobs:
           rm -rf _site/data/judgments/parquet _site/data/judgments/shards
           du -sh _site
 
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
+      - name: Fit the site to the Worker's static asset limits
+        # 20,000 files per Worker version and 25 MiB per file on the Free
+        # plan; larger data files are stored gzipped (site-worker/index.js).
+        run: node scripts/prepare_worker_assets.mjs _site
+
+      - uses: actions/setup-node@v4
         with:
-          path: _site
+          node-version: '22'
 
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    if: ${{ github.repository == 'aimesy/sfsc' }}
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Wait for previous Pages deployment
-        shell: bash
+      - name: Deploy the site Worker
+        working-directory: site-worker
         env:
-          GITHUB_TOKEN: ${{ github.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          GITHUB_RUN_ID: ${{ github.run_id }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_KEY }}
+        run: npx --yes wrangler@4 deploy
+
+      - name: Check the live site
+        # Same retries and Bot Fight Mode handling as the data Worker check.
         run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import json
-          import os
-          import time
-          import urllib.error
-          import urllib.parse
-          import urllib.request
-
-          repo = os.environ["GITHUB_REPOSITORY"]
-          run_id = str(os.environ.get("GITHUB_RUN_ID") or "")
-          token = os.environ.get("GITHUB_TOKEN", "")
-          headers = {
-              "Accept": "application/vnd.github+json",
-              "User-Agent": "sfsc-pages-wait",
-              "X-GitHub-Api-Version": "2022-11-28",
-          }
-          if token:
-              headers["Authorization"] = f"Bearer {token}"
-
-          def request_json(url, attempts=8):
-              for attempt in range(1, attempts + 1):
-                  req = urllib.request.Request(url, headers=headers)
-                  try:
-                      with urllib.request.urlopen(req, timeout=60) as res:
-                          return json.loads(res.read().decode("utf-8"))
-                  except Exception as exc:
-                      if attempt == attempts:
-                          raise
-                      delay = min(2 ** attempt, 60)
-                      if isinstance(exc, urllib.error.HTTPError) and exc.code in (429, 500, 502, 503, 504):
-                          retry_after = exc.headers.get("Retry-After")
-                          try:
-                              delay = max(delay, int(retry_after))
-                          except (TypeError, ValueError):
-                              delay = max(delay, 30)
-                      print(f"GitHub API request failed on attempt {attempt}; retrying in {delay}s: {exc}", flush=True)
-                      time.sleep(delay)
-
-          def active_dynamic_runs():
-              found = []
-              for status in ("queued", "in_progress", "waiting"):
-                  params = urllib.parse.urlencode({
-                      "event": "dynamic",
-                      "status": status,
-                      "per_page": "20",
-                  })
-                  try:
-                      data = request_json(f"https://api.github.com/repos/{repo}/actions/runs?{params}")
-                  except Exception as exc:
-                      print(f"::warning::could not inspect active Pages deployments; continuing: {exc}", flush=True)
-                      return []
-                  for run in data.get("workflow_runs") or []:
-                      if str(run.get("id")) == run_id:
-                          continue
-                      if run.get("name") == "pages build and deployment":
-                          found.append(run)
-              return found
-
-          deadline = time.monotonic() + 900
-          while True:
-              active = active_dynamic_runs()
-              if not active:
-                  print("No active Pages deployment is blocking deploy-pages.")
-                  break
-              summary = ", ".join(
-                  f"{run.get('head_sha', '')[:12]} {run.get('status')}"
-                  for run in active[:5]
-              )
-              print(f"Waiting for active Pages deployment(s): {summary}", flush=True)
-              if time.monotonic() >= deadline:
-                  raise SystemExit("Timed out waiting for previous Pages deployment to finish.")
-              time.sleep(15)
-          PY
-
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v5
-
-      - name: Remove deployed Pages artifact
-        if: ${{ success() }}
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          artifact_id="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts" --jq '[.artifacts[] | select(.name == "github-pages")][0].id // empty')"
-          if [ -n "${artifact_id}" ]; then
-            gh api --method DELETE "/repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}"
+          base=https://sfsc.amyc.us
+          body="$RUNNER_TEMP/body"
+          head="$RUNNER_TEMP/headers"
+          get() { curl -sS --max-time 120 --doh-url https://cloudflare-dns.com/dns-query -D "$head" -o "$body" -w '%{http_code}' "$@" || echo 000; }
+          challenged() { [ "$1" = 403 ] && grep -qi '^cf-mitigated: *challenge' "$head" 2>/dev/null; }
+          warn_challenge() { echo "::warning::Cloudflare challenged this runner (Bot Fight Mode), so the site cannot be checked from GitHub. Check it from a browser."; exit 0; }
+          ok=""
+          for i in $(seq 1 36); do
+            code=$(get "$base/")
+            if [ "$code" = 200 ] && grep -q 'SFSC' "$body"; then ok=1; break; fi
+            if challenged "$code"; then warn_challenge; fi
+            echo "attempt $i: / answered $code"
+            sleep 10
+          done
+          if [ -z "$ok" ]; then echo "::error::$base/ did not serve the viewer."; exit 1; fi
+          code=$(get -H "Referer: $base/" "$base/data/manifest.json")
+          if challenged "$code"; then warn_challenge; fi
+          if [ "$code" != 200 ]; then echo "::error::$base/data/manifest.json answered $code to the site."; exit 1; fi
+          code=$(get "$base/data/manifest.json")
+          if challenged "$code"; then warn_challenge; fi
+          if [ "$code" != 403 ]; then echo "::error::$base/data/manifest.json answered $code without Origin or Referer; expected 403."; exit 1; fi
+          code=$(get -H "Origin: https://amyc.us" "$base/data/case-table-stats.json")
+          if [ "$code" != 200 ] || ! grep -qi '^access-control-allow-origin: *https://amyc.us' "$head"; then
+            echo "::error::$base/data/case-table-stats.json answered $code to the amyc.us home page, or without CORS."; exit 1
           fi
+          code=$(get "$base/robots.txt")
+          if [ "$code" != 200 ] || ! grep -q 'Content-Signal: search=yes, ai-train=no' "$body"; then echo "::error::$base/robots.txt answered $code without the site policy."; exit 1; fi
+          echo "The site serves the viewer, gives its data only to itself and the home page, and publishes robots.txt."

@@ -1605,5 +1605,63 @@ assert.match(html, /function openAttorney\(attorney\)[\s\S]*?attorneyJudgmentSum
 assert.match(pagesWorkflow, /node scripts\/test_build_attorney_judgment_profiles\.mjs[\s\S]*?node scripts\/build_attorney_judgment_profiles\.mjs[\s\S]*?all_matters\.json/,
   'Pages should test and build keyed attorney judgment summaries from the complete all-matters export');
 
+// aimesy/sfsc-data and the document releases are private: the viewer reads
+// them only through the data Worker in worker/ (README "Data Worker"), and the
+// slim site is a Worker with static assets (site-worker/, README "Hosting").
+{
+  const read = (rel) => fs.readFileSync(new URL(rel, import.meta.url), 'utf8').replace(/\r\n?/g, '\n');
+  const caseData = read('../assets/js/case-data.js');
+  const judgments = read('../assets/js/judgments.js');
+  const worker = read('../worker/release.js');
+  const DATA_WORKER = 'https://sfsc-data.amyc.us/';
+  assert.match(html, /const STATISTICS_DATA_RAW_BASE = 'https:\/\/sfsc-data\.amyc\.us\/master\/';/,
+    'Statistics must read the data repository through the data Worker');
+  assert.match(html, /const DATA_WORKER_ROOT = 'https:\/\/sfsc-data\.amyc\.us\/';\n[\s\S]{0,200}const DATA_RAW_BASES = DATA_BRANCHES\.map\(\(branch\) => `\$\{DATA_WORKER_ROOT\}\$\{branch\}\/`\);/,
+    'Case Archive must read the data repository through the data Worker');
+  assert.match(html, /const SB_DATA_WORKER_ROOT = 'https:\/\/sfsc-data\.amyc\.us\/';[\s\S]{0,200}const SB_DATA_RAW_BASE = `\$\{SB_DATA_WORKER_ROOT\}master\/`;/,
+    'the document sidebar must read the data repository through the data Worker');
+  assert.match(caseData, /const SFSC_DATA_RAW_BASE = `https:\/\/sfsc-data\.amyc\.us\/\$\{SFSC_DATA_BRANCH\}\/`;/,
+    'case-data.js must read case JSON through the data Worker');
+  assert.ok(judgments.includes(`const JUDGMENT_RAW_BASE_URL = '${DATA_WORKER}master/data/judgments/';`),
+    'judgments.js must read judgment shards through the data Worker');
+  for (const [name, src] of Object.entries({ 'index.html': html, 'case-data.js': caseData, 'judgments.js': judgments })) {
+    assert.doesNotMatch(src, /raw\.githubusercontent\.com\/aimesy\/sfsc-data|raw\.githubusercontent\.com\/\$\{(?:DATA_REPO|SFSC_DATA_REPO)\}/,
+      `${name} must not reach the private data repository on GitHub directly`);
+    assert.doesNotMatch(src, /api\.github\.com\/repos\/\$\{DATA_REPO\}|api\.github\.com\/repos\/aimesy\/sfsc-data/,
+      `${name} must not call the GitHub API for the private data repository`);
+    assert.doesNotMatch(src, /github\.com\/\$\{releaseRepo\}\/releases\/download/,
+      `${name} must build release downloads through the data Worker helper`);
+  }
+  assert.match(html, /url = `\$\{DATA_WORKER_ROOT\}history\/\$\{path\.split\('\/'\)\.map\(encodeURIComponent\)\.join\('\/'\)\}`/,
+    'case version history must come from the data Worker');
+  const list = (src, name) => JSON.parse((new RegExp(`const ${name} = (\\[[^\\]]*\\]);`).exec(src)?.[1] || 'null').replace(/'/g, '"'));
+  assert.deepEqual(list(html, 'DATA_WORKER_RELEASE_REPOS'), list(worker, 'RELEASE_REPOS'),
+    'the viewer must send exactly the release repositories the Worker serves');
+  assert.deepEqual(list(html, 'SB_DATA_WORKER_RELEASE_REPOS'), list(worker, 'RELEASE_REPOS'),
+    'the document sidebar must send exactly the release repositories the Worker serves');
+  assert.match(html, /const DATA_BRANCHES = \['master'\];/);
+  assert.match(worker, /export const BRANCH = "master";/, 'the Worker serves the branch the viewer reads');
+  assert.match(html, /rel="\$\{linkRel\(archiveHref\)\}"[\s\S]*?rel="\$\{linkRel\(url\)\}"/,
+    'document links into the data Worker must keep the Referer it checks');
+  assert.match(html, /rel="\$\{sbLinkRel\(href\)\}"/,
+    'sidebar document links into the data Worker must keep the Referer it checks');
+  assert.match(html, /\|\| safe\.startsWith\(SB_DATA_WORKER_ROOT\)/,
+    'pdf.js may read documents through the data Worker, which answers with CORS');
+
+  assert.match(pagesWorkflow, /^  data-worker:\n[\s\S]*?node scripts\/test_data_worker\.mjs[\s\S]*?wrangler@4 deploy --secrets-file "\$secrets"/m,
+    'the data Worker job must test, then deploy with its token in a secrets file');
+  assert.match(pagesWorkflow, /^  build:\n    needs: data-worker\n/m,
+    'the site deploy must wait for the data Worker');
+  assert.match(pagesWorkflow, /node scripts\/prepare_worker_assets\.mjs _site[\s\S]*?working-directory: site-worker\n[\s\S]*?npx --yes wrangler@4 deploy\n[\s\S]*?Check the live site/,
+    'the site Worker must deploy the prepared slim site and then be checked');
+  assert.doesNotMatch(pagesWorkflow, /upload-pages-artifact|deploy-pages/,
+    'GitHub Pages cannot serve this private repository');
+  assert.match(pagesWorkflow, /token: \$\{\{ secrets\.SFSC_DATA_ACCESS \}\}\n          repository: aimesy\/sfsc-data/,
+    'the private case directory checkout needs the read-only token');
+  assert.match(pagesWorkflow, /repository_dispatch:\n    types: \[sfsc-data-updated\]/,
+    'data updates must still redeploy the site');
+  assert.match(pagesWorkflow, /data_ref:\n        description:/, 'manual runs must still accept a data ref');
+}
+
 console.log('viewer static checks passed');
 

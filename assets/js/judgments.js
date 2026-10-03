@@ -1,5 +1,6 @@
 const JUDGMENT_MANIFEST_URL = './data/judgments/manifest.json';
-const JUDGMENT_RAW_BASE_URL = 'https://raw.githubusercontent.com/aimesy/sfsc-data/master/data/judgments/';
+// aimesy/sfsc-data is private; read through the data Worker (worker/, README "Data Worker").
+const JUDGMENT_RAW_BASE_URL = 'https://sfsc-data.amyc.us/master/data/judgments/';
 const EXPECTED_MANIFEST = Object.freeze({
   schema_versions: Object.freeze([1, 2, 4]),
   shard_pattern: 'shards/{shard}.json',
