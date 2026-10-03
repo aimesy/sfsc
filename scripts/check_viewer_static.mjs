@@ -1639,9 +1639,9 @@ assert.match(pagesWorkflow, /node scripts\/test_build_attorney_judgment_profiles
     'viewer controls must not link into the private repositories');
   assert.doesNotMatch(html, /data-bug-report-repo=|issues\/new|github\.com\/\$\{REPO\}\/commit/,
     'reporting and version links must work without private GitHub access');
-  assert.equal((html.match(/data-bug-report-mailto="me@amyc\.us"/g) || []).length, 3,
+  assert.equal((html.match(/data-bug-report-mailto="db@amyc\.us"/g) || []).length, 3,
     'each workspace bug reporter must draft email to the supported contact');
-  assert.equal((html.match(/href="mailto:me@amyc\.us\?subject=SFSC%20bulk%20access"/g) || []).length, 3,
+  assert.equal((html.match(/href="mailto:db@amyc\.us\?subject=SFSC%20bulk%20access"/g) || []).length, 3,
     'each workspace must expose bulk access by email');
   assert.match(html, /snapshot_url: \/\^\[0-9a-f\]\{40\}\$\/\.test\(row\.sha\)[\s\S]*?`\$\{DATA_WORKER_ROOT\}\$\{row\.sha\}\/\$\{path\}`/,
     'version links must preserve the exact case JSON path and commit returned by history');
@@ -1737,6 +1737,36 @@ assert.match(pagesWorkflow, /node scripts\/test_build_attorney_judgment_profiles
   const helperEnd = caseData.indexOf('const completeDeferredReasons =', helperStart);
   const helper = new Function('SFSC_DATA_RAW_BASE', `${caseData.slice(helperStart, helperEnd)}\nreturn caseJsonUrls;`)(dataBase);
   assert.deepEqual(helper('CGC24617294'), urls('CGC24617294'), 'ruling links and case routes must use the same data Worker');
+}
+
+{
+  const { loadJudgmentCase, judgmentShardForCase } = await import('../assets/js/judgments.js');
+  const manifest = { schema_version: 1, shard_pattern: 'shards/{shard}.json', hash_algorithm: 'sha256_first_byte' };
+  const shard = await judgmentShardForCase('CGC24617294');
+  const workerUrl = `https://sfsc-data.amyc.us/master/data/judgments/shards/${shard}.json`;
+  const requests = [];
+  const result = await loadJudgmentCase('CGC24617294', {
+    fetchImpl: async (url) => {
+      requests.push(url);
+      if (url === './data/judgments/manifest.json') return Response.json(manifest);
+      assert.equal(url, workerUrl, 'default case panels must request the evidence shard from the data Worker');
+      return Response.json({ schema_version: 1, cases: {} });
+    },
+  });
+  assert.equal(result.status, 'no_case');
+  assert.deepEqual(requests, ['./data/judgments/manifest.json', workerUrl]);
+  const customRequests = [];
+  await loadJudgmentCase('CGC24617294', {
+    manifestUrl: 'https://example.test/judgments/manifest.json', rawBaseUrl: '',
+    fetchImpl: async (url) => {
+      customRequests.push(url);
+      return Response.json(url.endsWith('manifest.json') ? manifest : { schema_version: 1, cases: {} });
+    },
+  });
+  assert.deepEqual(customRequests, [
+    'https://example.test/judgments/manifest.json',
+    `https://example.test/judgments/shards/${shard}.json`,
+  ], 'explicit alternate publication layouts must remain supported');
 }
 
 console.log('viewer static checks passed');

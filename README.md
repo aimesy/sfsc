@@ -47,7 +47,8 @@ the data snapshot named by `SFSC_DATA_REPOSITORY` plus the case directory from
 `_site` as the static assets of the Worker `sfsc` on `sfsc.amyc.us`
 (`site-worker/`). The viewer's own files are plain static assets. Case JSON and
 the case directory are omitted from the site assets; the viewer requests them
-directly from `sfsc-data.amyc.us` without probing a local copy. Every data path
+directly from `sfsc-data.amyc.us` without probing a local copy. Judgment evidence
+shards are also omitted and requested through the data Worker. Every data path
 (`/data/*`, `/archive/*`, `/judges.json`) runs the Worker first: it
 answers only the site itself (by `Origin`, by `Sec-Fetch-Site: same-origin`,
 or by `Referer`), limits each IP address to 600 requests a minute, and marks
@@ -136,7 +137,7 @@ preparation rejects OCR paths, and the site Worker refuses those paths even
 if an older deployment contained them.
 
 The viewer's bulk access controls and bug reports open email drafts to
-`me@amyc.us`. Case history links open that case JSON at the selected commit
+`db@amyc.us`. Case history links open that case JSON at the selected commit
 through the data Worker. Historical statute PDFs also use the Worker and
 retain their page fragments and browser Referer.
 

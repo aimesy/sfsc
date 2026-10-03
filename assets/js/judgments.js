@@ -1206,10 +1206,14 @@ export async function loadJudgmentCase(caseNumber, options = {}) {
     if (useCache && loadedNewManifest) shardPromises.clear();
 
     const shard = await judgmentShardForCase(normalizedCaseNumber);
-    const urls = [
+    // The default slim site retains the manifest but omits evidence shards.
+    // Explicit manifest/base options still support other published layouts.
+    const urls = (options.manifestUrl === undefined && rawBaseUrl ? [
+      rawShardUrl(rawBaseUrl, manifest.shard_pattern, shard),
+    ] : [
       shardUrl(manifestUrl, manifest.shard_pattern, shard),
       rawShardUrl(rawBaseUrl, manifest.shard_pattern, shard),
-    ].filter((url, index, arr) => url && arr.indexOf(url) === index);
+    ]).filter((url, index, arr) => url && arr.indexOf(url) === index);
     const cacheKey = `${manifestUrl}|${rawBaseUrl || ''}|${shard}`;
     const loadShard = () => fetchFirstJson(urls, fetchImpl);
     let payload;
