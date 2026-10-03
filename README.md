@@ -119,16 +119,12 @@ the limit Cloudflare answers error 1027 until midnight UTC; nothing is billed.
 Bot Fight Mode on `amyc.us` can challenge GitHub's runners, so the live checks
 after each deploy warn instead of failing on a challenge.
 
-The OCR materializer checkpoints each complete, hash-verified release asset
-in `_ocr_cache`. Actions saves that cache even if OCR or a later build step
-fails. Every retry validates cached sidecars before reusing them, and an
-updated OCR index reuses unchanged assets from the earlier cache. A run
-spends at most 1,800 asset API requests and leaves 250 requests available to
-the rest of the account. It stops on rate limiting, retains verified
-progress, and reports the reset time when GitHub supplies it. Rerun the
-workflow after the limit resets; do not erase the partial cache or publish
-an incomplete OCR materialization. Checkpoints stay out of the site upload,
-and the GitHub token never follows an asset redirect to the signed URL.
+OCR text, curated sidecars, the OCR index and release text shards stay in
+GitHub. The viewer fetches them on demand through the data Worker, which
+applies the same origin check and rate limit as document downloads. Site
+builds neither download OCR releases nor unpack or upload their text. Asset
+preparation rejects OCR paths, and the site Worker refuses those paths even
+if an older deployment contained them.
 
 The viewer's bulk access controls and bug reports open email drafts to
 `me@amyc.us`. Case history links open that case JSON at the selected commit

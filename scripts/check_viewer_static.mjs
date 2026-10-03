@@ -1691,11 +1691,10 @@ assert.match(pagesWorkflow, /node scripts\/test_build_attorney_judgment_profiles
   assert.match(pagesWorkflow, /repository_dispatch:\n    types: \[sfsc-data-updated\]/,
     'data updates must still redeploy the site');
   assert.match(pagesWorkflow, /data_ref:\n        description:/, 'manual runs must still accept a data ref');
-  assert.match(pagesWorkflow, /--checkpoint-file _ocr_cache\/checkpoints\.jsonl[\s\S]*?--publish-dir _site\/data\/ocr[\s\S]*?--api-reserve 250/,
-    'the build must keep verified OCR checkpoints separate from published assets and reserve API capacity');
-  assert.match(pagesWorkflow, /Save verified OCR progress[\s\S]*?if: always\(\)[\s\S]*?path: _ocr_cache[\s\S]*?github\.run_id[\s\S]*?github\.run_attempt/,
-    'failed attempts must save resumable OCR under an immutable, unique cache key');
+  assert.doesNotMatch(pagesWorkflow, /materialize_pages_ocr|_ocr_cache|--publish-dir/,
+    'site builds must not download, cache, or upload OCR text');
+  assert.doesNotMatch(pagesWorkflow, /data\/ocr(?:[-/]|$)|archive\/ocr(?:[-/.]|$)/m,
+    'OCR text and its index stay outside the site payload');
 }
 
 console.log('viewer static checks passed');
-

@@ -90,8 +90,20 @@ async function site(path, { method = "GET", headers = {}, e = env() } = {}) {
   // Sec-Fetch-Site same-origin vouches only for the Worker's own host.
   const elsewhere = await handleSite(new Request("https://sfsc-preview.example/data/manifest.json", { headers: { "Sec-Fetch-Site": "same-origin" } }), env());
   assert.equal(elsewhere.status, 403);
-  assert.equal((await site("/archive/ocr-index.json", { headers: { Referer: `${SITE}/` } })).res.status, 200);
+  assert.equal((await site("/archive/ocr-index.json", { headers: { Referer: `${SITE}/` } })).res.status, 404);
   assert.equal((await site("/judges.json", { headers: { Referer: `${SITE}/` } })).res.status, 200);
+}
+
+// Older OCR assets stay inaccessible, including compressed copies and HEAD.
+{
+  for (const path of ["/data/ocr/a.json", "/data/ocr-curated/a.json", "/archive/ocr-index.json", "/archive/ocr-index.json.gz", "/archive/ocr-text-shards/ab.ndjson"]) {
+    for (const method of ["GET", "HEAD"]) {
+      const e = env({ ASSETS: assets({ [path]: { body: '{"text":"old OCR"}' } }) });
+      const { res } = await site(path, { method, headers: { Referer: `${SITE}/` }, e });
+      assert.equal(res.status, 404, path);
+      assert.equal(e.ASSETS.seen.length, 0, "never reads the old upload");
+    }
+  }
 }
 
 // The amyc.us home page: its fetch() of HOME_PATHS is allowed with CORS, and nothing else.

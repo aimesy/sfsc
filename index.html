@@ -16835,56 +16835,79 @@ import {
     }
   }
 
+  function ocrReleaseAssetUrl(value) {
+    const source = String(value || '').trim();
+    const suffix = /^(aimesy\/(?:sfsc-data|sfsc))\/releases\/download\/(ocr-[A-Za-z0-9._-]{1,96})\/([0-9a-f]{64}\.json|ocr-text-[0-9a-f]{2}\.ndjson)$/;
+    let path = '';
+    if (source.startsWith('https://github.com/')) path = source.slice('https://github.com/'.length);
+    else if (source.startsWith(DATA_WORKER_ROOT)) path = source.slice(DATA_WORKER_ROOT.length);
+    if (!suffix.test(path) || path.includes('..')) return '';
+    return `${DATA_WORKER_ROOT}${path}`;
+  }
+
+  function validateOcrSidecar(sidecar, expectedSha) {
+    if (!sidecar || typeof sidecar !== 'object' || Array.isArray(sidecar)) throw new Error('invalid OCR sidecar');
+    const actualSha = String(sidecar.sha256 || '').trim().toLowerCase();
+    if (!/^[a-f0-9]{64}$/.test(actualSha) || actualSha !== expectedSha) throw new Error(`OCR sha256 mismatch (${actualSha || 'missing'})`);
+    if (typeof sidecar.text !== 'string' || !sidecar.text.trim()) throw new Error('OCR sidecar has no text');
+    if (sidecar.truncated === true) throw new Error('OCR text is truncated');
+    if (sidecar.stored_char_count != null && Number(sidecar.stored_char_count) !== Array.from(sidecar.text).length) {
+      throw new Error('OCR stored_char_count mismatch');
+    }
+    return { ...sidecar, sha256: expectedSha };
+  }
+
+  function ocrDirectReleaseUrls(metadata) {
+    const json = metadata?.ocr_json && typeof metadata.ocr_json === 'object' ? metadata.ocr_json : {};
+    const candidates = [metadata?.plain_text_url, metadata?.plain_text_ref, json.browser_download_url, json.url];
+    const urls = [...new Set(candidates.map(ocrReleaseAssetUrl).filter((url) => url.endsWith('.json')))];
+    return urls;
+  }
+
   async function fetchOcrSidecar(sha256) {
     const sha = String(sha256 || '').trim().toLowerCase();
-    if (!sha) throw new Error('missing sha256');
     if (!/^[a-f0-9]{64}$/.test(sha)) throw new Error('invalid sha256');
-    if (ocrSidecarCache.has(sha)) {
-      const cached = ocrSidecarCache.get(sha);
-      if (cached instanceof Error) throw cached;
-      return cached;
-    }
-    const encoded = encodeURIComponent(sha);
+    if (ocrSidecarCache.has(sha)) return ocrSidecarCache.get(sha);
     const paths = [
-      `data/ocr-curated/${encoded}.json`,
-      `data/ocr/${encoded}.json`,
+      `${DATA_RAW_BASE}data/ocr-curated/${sha}.json`,
+      `${DATA_RAW_BASE}data/ocr/${sha}.json`,
     ];
     const promise = (async () => {
       const failures = [];
-      const archiveMeta = await fetchOcrArchiveMeta(sha).catch(() => null);
-      for (const path of paths) {
+      let archiveMeta = null;
+      try { archiveMeta = await fetchOcrArchiveMeta(sha); }
+      catch (error) { failures.push(`OCR index: ${error?.message || String(error)}`); }
+      const attachPdf = (sidecar, source) => ({
+        ...sidecar,
+        ...(archiveMeta?.ocr_pdf && !sidecar.ocr_pdf ? { ocr_pdf: archiveMeta.ocr_pdf } : {}),
+        _source_path: source,
+      });
+      for (const url of [...paths, ...ocrDirectReleaseUrls(archiveMeta)]) {
         try {
-          const res = await fetch(path, { cache: 'no-cache' });
+          const res = await fetch(url, { cache: 'no-cache' });
           if (!res.ok) throw new Error('HTTP ' + res.status);
-          const sidecar = await res.json();
-          if (!sidecar || typeof sidecar !== 'object') throw new Error('invalid OCR sidecar');
-          const sidecarSha = String(sidecar.sha256 || '').trim().toLowerCase();
-          if (sidecarSha && sidecarSha !== sha) throw new Error(`sha256 mismatch (${sidecarSha})`);
-          sidecar.sha256 = sha;
-          sidecar._source_path = path;
-          if (archiveMeta?.ocr_pdf && !sidecar.ocr_pdf) sidecar.ocr_pdf = archiveMeta.ocr_pdf;
-          return sidecar;
-        } catch (e) {
-          failures.push(`${path}: ${e?.message || String(e)}`);
+          const bytes = await readVerifiedOcrBytes(res, ocrReleaseAssetUrl(url) ? archiveMeta?.ocr_json : null);
+          const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+          return attachPdf(validateOcrSidecar(JSON.parse(text), sha), url);
+        } catch (error) {
+          failures.push(`${url}: ${error?.message || String(error)}`);
         }
       }
       try {
-        const shardSidecar = await fetchOcrTextShardSidecar(sha);
-        if (archiveMeta?.ocr_pdf && !shardSidecar.ocr_pdf) shardSidecar.ocr_pdf = archiveMeta.ocr_pdf;
-        return shardSidecar;
-      } catch (e) {
-        failures.push(`archive/ocr-text-shards/${sha.slice(0, 2)}.ndjson: ${e?.message || String(e)}`);
+        return attachPdf(await fetchOcrTextShardSidecar(sha), `archive/ocr-text-shards/${sha.slice(0, 2)}.ndjson`);
+      } catch (error) {
+        failures.push(`raw OCR shard: ${error?.message || String(error)}`);
       }
       if (archiveMeta?._text_shard_url) {
         try {
-          const releaseSidecar = await fetchOcrReleaseShardSidecar(sha, archiveMeta);
-          if (archiveMeta?.ocr_pdf && !releaseSidecar.ocr_pdf) releaseSidecar.ocr_pdf = archiveMeta.ocr_pdf;
-          return releaseSidecar;
-        } catch (e) {
-          failures.push(`release OCR shard: ${e?.message || String(e)}`);
+          return attachPdf(await fetchOcrReleaseShardSidecar(sha, archiveMeta), `release OCR shard ${archiveMeta._text_shard_key}`);
+        } catch (error) {
+          failures.push(`release OCR shard: ${error?.message || String(error)}`);
         }
       }
-      if (archiveMeta) return { ...archiveMeta, sha256: sha, text: archiveMeta.text || '', _source_path: 'archive/ocr-index.json' };
+      if (archiveMeta && typeof archiveMeta.text === 'string') {
+        return attachPdf(validateOcrSidecar(archiveMeta, sha), 'archive/ocr-index.json');
+      }
       throw new Error(failures.join('; ') || 'OCR sidecar unavailable');
     })();
     ocrSidecarCache.set(sha, promise);
@@ -16892,10 +16915,9 @@ import {
       const sidecar = await promise;
       ocrSidecarCache.set(sha, sidecar);
       return sidecar;
-    } catch (e) {
-      const err = e instanceof Error ? e : new Error(String(e));
-      ocrSidecarCache.set(sha, err);
-      throw err;
+    } catch (error) {
+      ocrSidecarCache.delete(sha);
+      throw error;
     }
   }
   window.__sfscFetchOcrSidecar = fetchOcrSidecar;
@@ -16904,16 +16926,11 @@ import {
   const ocrTextShardCache = new Map();
   const ocrReleaseShardCache = new Map();
   function ocrIndexUrls() {
-    return [
-      'archive/ocr-index.json',
-      ...DATA_RAW_BASES.map((base) => `${base}archive/ocr-index.json`),
-    ];
+    return DATA_RAW_BASES.map((base) => `${base}archive/ocr-index.json`);
   }
   function ocrTextShardUrls(prefix) {
-    return [
-      `archive/ocr-text-shards/${prefix}.ndjson`,
-      ...DATA_RAW_BASES.map((base) => `${base}archive/ocr-text-shards/${prefix}.ndjson`),
-    ];
+    if (!/^[a-f0-9]{2}$/.test(String(prefix || ''))) throw new Error('invalid OCR shard prefix');
+    return DATA_RAW_BASES.map((base) => `${base}archive/ocr-text-shards/${prefix}.ndjson`);
   }
   async function loadOcrArchiveIndex() {
     if (ocrArchiveIndexPromise) return ocrArchiveIndexPromise;
@@ -16924,39 +16941,94 @@ import {
           const res = await fetch(url, { cache: 'no-cache' });
           if (!res.ok) throw new Error('HTTP ' + res.status);
           const data = await res.json();
-          const rows = Array.isArray(data?.documents) ? data.documents : [];
-          const releaseShards = data?.text_shards && typeof data.text_shards === 'object'
-            ? data.text_shards
-            : {};
+          if (!Array.isArray(data?.documents)) throw new Error('invalid OCR index documents');
+          const releaseShards = data?.text_shards && typeof data.text_shards === 'object' && !Array.isArray(data.text_shards)
+            ? data.text_shards : {};
           const bySha = new Map();
-          rows.forEach((row) => {
+          const shardMembers = new Map();
+          for (const row of data.documents) {
             const sha = String(row?.sha256 || '').trim().toLowerCase();
-            if (!/^[a-f0-9]{64}$/.test(sha)) return;
-            const shardKey = String(row?.text_shard || '').trim();
-            const shardMeta = shardKey && releaseShards[shardKey] && typeof releaseShards[shardKey] === 'object'
-              ? releaseShards[shardKey]
-              : null;
-            const shardUrl = safeHttpHref(shardMeta?.url || '');
-            bySha.set(sha, shardUrl ? {
+            if (!/^[a-f0-9]{64}$/.test(sha)) throw new Error('invalid OCR index sha256');
+            if (bySha.has(sha)) throw new Error('duplicate OCR index sha256');
+            const reference = String(row?.plain_text_ref || '').trim();
+            const referenceKey = reference.startsWith('release-shard:') ? reference.slice('release-shard:'.length) : '';
+            const shardKey = String(row?.text_shard || referenceKey).trim();
+            if (referenceKey && shardKey !== referenceKey) throw new Error('conflicting OCR shard references');
+            if (!shardKey) {
+              bySha.set(sha, row);
+              continue;
+            }
+            if (!/^[^/\s]+\/[0-9a-f]{2}$/.test(shardKey)) throw new Error('invalid OCR shard key');
+            const metadata = releaseShards[shardKey];
+            const shardUrl = ocrReleaseAssetUrl(metadata?.url);
+            if (!metadata || !shardUrl.endsWith('.ndjson')) throw new Error('invalid OCR release shard URL');
+            if (!Number.isSafeInteger(metadata.bytes) || metadata.bytes < 0
+              || !Number.isSafeInteger(metadata.record_count) || metadata.record_count < 0
+              || !/^[a-f0-9]{64}$/.test(String(metadata.sha256 || '').toLowerCase())) {
+              throw new Error('missing or invalid OCR release shard integrity metadata');
+            }
+            if (!shardMembers.has(shardKey)) shardMembers.set(shardKey, new Set());
+            shardMembers.get(shardKey).add(sha);
+            bySha.set(sha, {
               ...row,
               _text_shard_key: shardKey,
               _text_shard_url: shardUrl,
-              _text_shard_sha256: String(shardMeta?.sha256 || '').trim().toLowerCase(),
-            } : row);
-          });
+              _text_shard_metadata: metadata,
+              _text_shard_members: shardMembers.get(shardKey),
+            });
+          }
           return bySha;
-        } catch (e) {
-          failures.push(`${url}: ${e?.message || String(e)}`);
+        } catch (error) {
+          failures.push(`${url}: ${error?.message || String(error)}`);
         }
       }
       throw new Error(failures.join('; ') || 'OCR index unavailable');
     })();
-    return ocrArchiveIndexPromise;
+    try { return await ocrArchiveIndexPromise; }
+    catch (error) { ocrArchiveIndexPromise = null; throw error; }
   }
   async function fetchOcrArchiveMeta(sha) {
     const bySha = await loadOcrArchiveIndex();
     return bySha.get(String(sha || '').toLowerCase()) || null;
   }
+
+  async function readVerifiedOcrBytes(response, metadata = null) {
+    const bytes = await response.arrayBuffer();
+    if (metadata?.bytes != null && (!Number.isSafeInteger(metadata.bytes) || metadata.bytes < 0 || bytes.byteLength !== metadata.bytes)) {
+      throw new Error('OCR asset byte count mismatch');
+    }
+    if (metadata?.sha256 != null) {
+      const expected = String(metadata.sha256 || '').toLowerCase();
+      if (!/^[a-f0-9]{64}$/.test(expected)) throw new Error('invalid OCR asset sha256');
+      const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))]
+        .map((value) => value.toString(16).padStart(2, '0')).join('');
+      if (digest !== expected) throw new Error('OCR asset sha256 mismatch');
+    }
+    return bytes;
+  }
+  async function parseOcrShard(response, metadata = null, expectedMembers = null) {
+    const bytes = await readVerifiedOcrBytes(response, metadata);
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    const bySha = new Map();
+    for (const line of text.split(/\n/)) {
+      if (!line.trim()) continue;
+      let row;
+      try { row = JSON.parse(line); }
+      catch { throw new Error('invalid OCR shard JSON'); }
+      const sha = String(row?.sha256 || '').trim().toLowerCase();
+      if (!/^[a-f0-9]{64}$/.test(sha)) throw new Error('invalid OCR shard record sha256');
+      if (bySha.has(sha)) throw new Error('duplicate OCR shard record');
+      bySha.set(sha, validateOcrSidecar(row, sha));
+    }
+    if (metadata?.record_count != null && (!Number.isSafeInteger(metadata.record_count) || metadata.record_count !== bySha.size)) {
+      throw new Error('OCR shard record count mismatch');
+    }
+    if (expectedMembers && (bySha.size !== expectedMembers.size || [...expectedMembers].some((sha) => !bySha.has(sha)))) {
+      throw new Error('OCR shard index membership mismatch');
+    }
+    return bySha;
+  }
+
   async function fetchOcrTextShard(prefix) {
     const clean = String(prefix || '').trim().toLowerCase();
     if (!/^[a-f0-9]{2}$/.test(clean)) throw new Error('invalid OCR shard prefix');
@@ -16967,26 +17039,16 @@ import {
         try {
           const res = await fetch(url, { cache: 'no-cache' });
           if (!res.ok) throw new Error('HTTP ' + res.status);
-          const text = await res.text();
-          const bySha = new Map();
-          text.split(/\n+/).forEach((line) => {
-            const raw = line.trim();
-            if (!raw) return;
-            try {
-              const row = JSON.parse(raw);
-              const sha = String(row?.sha256 || '').trim().toLowerCase();
-              if (/^[a-f0-9]{64}$/.test(sha)) bySha.set(sha, row);
-            } catch {}
-          });
-          return bySha;
-        } catch (e) {
-          failures.push(`${url}: ${e?.message || String(e)}`);
+          return await parseOcrShard(res);
+        } catch (error) {
+          failures.push(`${url}: ${error?.message || String(error)}`);
         }
       }
       throw new Error(failures.join('; ') || 'OCR text shard unavailable');
     })();
     ocrTextShardCache.set(clean, promise);
-    return promise;
+    try { return await promise; }
+    catch (error) { ocrTextShardCache.delete(clean); throw error; }
   }
   async function fetchOcrTextShardSidecar(sha) {
     const clean = String(sha || '').trim().toLowerCase();
@@ -16994,51 +17056,40 @@ import {
     const shard = await fetchOcrTextShard(clean.slice(0, 2));
     const row = shard.get(clean);
     if (!row) throw new Error('sha not present in OCR text shard');
-    row.sha256 = clean;
-    row._source_path = `archive/ocr-text-shards/${clean.slice(0, 2)}.ndjson`;
-    return row;
+    return { ...row, _source_path: `archive/ocr-text-shards/${clean.slice(0, 2)}.ndjson` };
   }
-  async function fetchOcrReleaseShard(url) {
-    const clean = safeHttpHref(url);
-    if (!clean) throw new Error('invalid OCR release shard URL');
-    if (ocrReleaseShardCache.has(clean)) return ocrReleaseShardCache.get(clean);
+  async function fetchOcrReleaseShard(url, metadata = null, expectedMembers = null) {
+    const clean = ocrReleaseAssetUrl(url);
+    if (!clean.endsWith('.ndjson')) throw new Error('invalid OCR release shard URL');
+    if (!metadata || !Number.isSafeInteger(metadata.bytes) || metadata.bytes < 0
+      || !Number.isSafeInteger(metadata.record_count) || metadata.record_count < 0
+      || !/^[a-f0-9]{64}$/.test(String(metadata.sha256 || '').toLowerCase())) {
+      throw new Error('missing or invalid OCR release shard integrity metadata');
+    }
+    const cacheKey = JSON.stringify([clean, metadata?.sha256, metadata?.bytes, metadata?.record_count]);
+    if (ocrReleaseShardCache.has(cacheKey)) return ocrReleaseShardCache.get(cacheKey);
     const promise = (async () => {
       const res = await fetch(clean, { cache: 'force-cache' });
       if (!res.ok) throw new Error('HTTP ' + res.status);
-      const text = await res.text();
-      const bySha = new Map();
-      text.split(/\n+/).forEach((line) => {
-        const raw = line.trim();
-        if (!raw) return;
-        try {
-          const row = JSON.parse(raw);
-          const sha = String(row?.sha256 || '').trim().toLowerCase();
-          if (/^[a-f0-9]{64}$/.test(sha)) bySha.set(sha, row);
-        } catch {}
-      });
-      return bySha;
+      return parseOcrShard(res, metadata, expectedMembers);
     })();
-    ocrReleaseShardCache.set(clean, promise);
+    ocrReleaseShardCache.set(cacheKey, promise);
     try {
       const shard = await promise;
-      ocrReleaseShardCache.set(clean, shard);
+      ocrReleaseShardCache.set(cacheKey, shard);
       return shard;
-    } catch (e) {
-      ocrReleaseShardCache.delete(clean);
-      throw e;
+    } catch (error) {
+      ocrReleaseShardCache.delete(cacheKey);
+      throw error;
     }
   }
   async function fetchOcrReleaseShardSidecar(sha, archiveMeta) {
     const clean = String(sha || '').trim().toLowerCase();
     if (!/^[a-f0-9]{64}$/.test(clean)) throw new Error('invalid sha256');
-    const url = safeHttpHref(archiveMeta?._text_shard_url || '');
-    if (!url) throw new Error('OCR release shard URL unavailable');
-    const shard = await fetchOcrReleaseShard(url);
+    const shard = await fetchOcrReleaseShard(archiveMeta?._text_shard_url, archiveMeta?._text_shard_metadata, archiveMeta?._text_shard_members);
     const row = shard.get(clean);
     if (!row) throw new Error('sha not present in OCR release shard');
-    row.sha256 = clean;
-    row._source_path = `release OCR shard ${archiveMeta?._text_shard_key || clean.slice(0, 2)}`;
-    return row;
+    return { ...row, _source_path: `release OCR shard ${archiveMeta?._text_shard_key || clean.slice(0, 2)}` };
   }
   window.__sfscFetchOcrArchiveMeta = fetchOcrArchiveMeta;
 

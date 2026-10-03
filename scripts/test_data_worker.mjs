@@ -296,6 +296,54 @@ const TAGGED = `/aimesy/sfsc/releases/download/docs-2026-08-08/${NAME}`;
 }
 
 // The internal name -> id map walks every page of the release's assets with the token, for listed repositories only.
+// OCR release assets use the same origin gate and private upstream fetch,
+// limited to established sidecar/shard names under OCR release tags.
+{
+  const jsonName = `${"a".repeat(64)}.json`;
+  const shardName = "ocr-text-00.ndjson";
+  for (const repo of RELEASE_REPOS) {
+    for (const name of [jsonName, shardName]) {
+      const path = `/${repo}/releases/download/ocr-2026-07-04/${name}`;
+      assert.deepEqual(route(path), { kind: "asset", repo, tag: "ocr-2026-07-04", name });
+      assert.equal((await gateway(path)).res.status, 403, "OCR requires an approved viewer origin");
+      const allowed = await gateway(path, { headers: { Origin: SITE } });
+      assert.equal(allowed.res.status, 200);
+      assert.equal(allowed.res.headers.get("Access-Control-Allow-Origin"), SITE);
+      assert.equal((await gateway(path, { headers: { Origin: HOME } })).res.status, 403);
+      const { res, calls } = await release(path, {
+        e: { DATA_TOKEN: "t0ken" },
+        lookup: async () => ({ [name]: 42 }),
+        upstream: (url) => url.includes("api.github.com")
+          ? new Response(null, { status: 302, headers: { Location: "https://release-assets.githubusercontent.com/signed-ocr?sig=test" } })
+          : new Response(name.endsWith(".json") ? '{"text":"OCR"}' : '{"text":"OCR"}\n'),
+      });
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get("Content-Type"), name.endsWith(".json") ? "application/json" : "application/x-ndjson");
+      assert.equal(res.headers.get("Content-Security-Policy"), "default-src 'none'; sandbox");
+      assert.equal(res.headers.get("Cache-Control"), "public, max-age=86400", "an OCR filename identifies its PDF, not immutable OCR payload bytes");
+      assert.equal(calls[0].init.headers.Authorization, "Bearer t0ken");
+      assert.equal("Authorization" in calls[1].init.headers, false, "OCR asset redirects must strip the token too");
+    }
+  }
+  for (const bad of [
+    `/aimesy/sfsc/releases/download/docs-1/${jsonName}`,
+    "/aimesy/sfsc/releases/download/ocr-test/settings.json",
+    "/aimesy/sfsc/releases/download/ocr-test/ocr-text-zz.ndjson",
+    "/aimesy/sfsc/releases/download/ocr-test/ocr-text-000.ndjson",
+    "/aimesy/sfsc/releases/download/ocr-test/ocr-text-00.json",
+    "/aimesy/sfsc/releases/download/ocr-test/ocr-text-00.ndjson.gz",
+    "/aimesy/sfsc/releases/download/ocr-test/%6fcr-text-00.ndjson",
+    "/aimesy/other/releases/download/ocr-test/ocr-text-00.ndjson",
+    "/aimesy/sfsc/releases/download/ocr-../ocr-text-00.ndjson",
+  ]) {
+    assert.equal(route(bad), null, `${bad} must be refused`);
+    const denied = await gateway(bad, { headers: { Origin: SITE } });
+    assert.equal(denied.res.status, 404);
+    assert.equal(denied.sent.length, 0);
+  }
+}
+
+// The internal name -> id map walks every page of the release's assets with the token, for listed repositories only.
 {
   const page = (n, from) => Array.from({ length: n }, (_, i) => ({ name: `f${from + i}.pdf`, id: 1000 + from + i }));
   const { res, calls } = await release("/_assets/aimesy/sfsc/docs-2026-08-08", {

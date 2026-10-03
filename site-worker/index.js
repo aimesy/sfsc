@@ -20,6 +20,8 @@
 // Must match run_worker_first in wrangler.toml (scripts/test_site_worker.mjs checks).
 export const GATED_PATHS = ["/data/*", "/archive/*", "/judges.json"];
 export const GATED = /^\/(?:data|archive)\/|^\/judges\.json$/;
+// OCR remains in GitHub. Never serve an older uploaded copy from this host.
+export const OCR_PATH = /^\/(?:data|archive)\/ocr(?:[-/.]|$)/;
 // What the home page (HOME_ORIGINS in wrangler.toml) reads: two data files and
 // the live counts table, which is public and needs the Worker only for CORS.
 export const HOME_PATHS = ["/data/manifest.json", "/data/case-table-stats.json", "/LIVE.md"];
@@ -162,6 +164,7 @@ export async function handleSite(request, env) {
 
   const home = homeCaller(request, env, url.pathname);
   if (!home && !siteCaller(request, allowedOrigins(env))) return plain(403, "Forbidden\n");
+  if (OCR_PATH.test(url.pathname)) return plain(404, "Not Found\n");
   if (method !== "GET" && method !== "HEAD") return plain(405, "Method not allowed\n", { Allow: "GET, HEAD" });
 
   if (env.RATE_LIMITER) {

@@ -6,7 +6,7 @@
 // repository's document releases. The viewer reads both through this Worker at
 // https://sfsc-data.amyc.us/, whose URLs mirror GitHub's:
 //   /<ref>/<path>                                    a file in aimesy/sfsc-data (raw.githubusercontent.com)
-//   /aimesy/<repo>/releases/download/<tag>/<name>    a document PDF released in aimesy/sfsc-data or aimesy/sfsc
+//   /aimesy/<repo>/releases/download/<tag>/<name>    a document PDF or verified OCR JSON/NDJSON release asset
 //   /history/<path>                                  the last 20 commits that changed one case JSON
 //   /ref                                             the commit at master
 //
@@ -27,8 +27,11 @@ export const RELEASE_REPOS = ["aimesy/sfsc-data", "aimesy/sfsc"];
 // Files the viewer reads from aimesy/sfsc-data: case JSON, the case directory,
 // the case and OCR indexes and shards, document objects, and data/ exports.
 export const DATA_PATH = /^(?:archive|data)\/[A-Za-z0-9._\/-]+$/;
-// Release assets, as the viewer builds them after https://github.com/.
-export const ASSET_PATH = /^(aimesy\/(?:sfsc-data|sfsc))\/releases\/download\/([A-Za-z0-9._-]{1,100})\/([A-Za-z0-9._-]{1,200}\.pdf)$/;
+// Existing OCR assets are SHA-named JSON sidecars or ocr-text-xx.ndjson
+// shards under ocr-* release tags. Do not expose arbitrary release files.
+export const ASSET_PATH = /^(aimesy\/(?:sfsc-data|sfsc))\/releases\/download\/([A-Za-z0-9._-]{1,100})\/([A-Za-z0-9._-]{1,200}\.(?:pdf|json|ndjson))$/;
+const OCR_ASSET_NAME = /^(?:[0-9a-f]{64}\.json|ocr-text-[0-9a-f]{2}\.ndjson)$/;
+const OCR_RELEASE_TAG = /^ocr-[A-Za-z0-9._-]{1,96}$/;
 // Version history: only for case JSON.
 export const HISTORY_PATH = /^history\/(archive\/cases\/[A-Za-z0-9._\/-]+\.json)$/;
 // What the amyc.us home page (HOME_ORIGINS in wrangler.toml) may read.
@@ -46,6 +49,8 @@ const MASTER = "public, max-age=300";
 const REF = "public, max-age=60";
 // A document asset is named by the SHA-256 of its bytes, so its content
 // cannot change; any other name could be replaced, so it is kept a day.
+// OCR JSON uses the original PDF's SHA as its name, not the JSON payload's
+// digest, so it retains the ordinary one-day release cache below.
 const CONTENT_ADDRESSED = /^[0-9a-f]{64}\.pdf$/;
 const ASSET_BY_HASH = "public, max-age=2592000";
 const ASSET = "public, max-age=86400";
@@ -79,7 +84,9 @@ export function route(pathname) {
   const rest = pathname.slice(1);
   if (rest.startsWith("aimesy/")) {
     const a = ASSET_PATH.exec(rest);
-    return a && RELEASE_REPOS.includes(a[1]) ? { kind: "asset", repo: a[1], tag: a[2], name: a[3] } : null;
+    return a && RELEASE_REPOS.includes(a[1]) && (
+      a[3].endsWith(".pdf") || (OCR_RELEASE_TAG.test(a[2]) && OCR_ASSET_NAME.test(a[3]))
+    ) ? { kind: "asset", repo: a[1], tag: a[2], name: a[3] } : null;
   }
   if (rest.startsWith("history/")) {
     const h = HISTORY_PATH.exec(rest);

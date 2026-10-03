@@ -180,7 +180,9 @@ jobs:
         with:
           node-version: '20'
       - name: Check viewer static contracts
-        run: node scripts/check_viewer_static.mjs
+        run: |
+          node scripts/check_viewer_static.mjs
+          node scripts/test_viewer_ocr.mjs
       - name: Test the site Worker and its asset preparation
         run: |
           node scripts/test_site_worker.mjs
@@ -196,7 +198,6 @@ jobs:
           sparse-checkout: |
             archive/cases-index.ndjson
             archive/document-index.ndjson
-            archive/ocr-index.json
             archive/case-directory/**
             judges.json
             scripts/incremental_cases.py
@@ -241,7 +242,6 @@ jobs:
             data/case-representation/**
             data/fee_schedules/**
             data/litigants/**
-            data/ocr-curated/**
       - name: Check out public case directory
         uses: actions/checkout@v4
         with:
@@ -344,10 +344,9 @@ jobs:
               "data/case-representation/",
               "data/fee_schedules/",
               "data/litigants/",
-              "data/ocr-curated/",
           )
           archive_files = ["archive/cases-index.ndjson"]
-          optional_archive_files = ["archive/document-index.ndjson", "archive/ocr-index.json"]
+          optional_archive_files = ["archive/document-index.ndjson"]
           archive_dirs = ["archive/case-directory"]
           api_base = f"https://api.github.com/repos/{repo}"
           data_api_base = f"https://api.github.com/repos/{data_repo}"
@@ -640,60 +639,8 @@ jobs:
             --ranking-dir _data_repo/data/judgment-rankings \
             --output-dir _site/data/judgment-search
 
-      # Private release downloads spend the account's shared REST allowance.
-      # Keep verified progress even when a build stops before deployment, and
-      # reuse unchanged assets when the index grows. Unique cache keys allow
-      # later attempts to extend a partial cache (Actions caches are immutable).
-      - name: Key the OCR text cache
-        id: ocr-key
-        shell: bash
-        run: |
-          if [ -s _site/archive/ocr-index.json ]; then
-            index=$(sha256sum _site/archive/ocr-index.json | cut -c1-64)
-            script=$(cat scripts/materialize_pages_ocr.py | sha256sum | cut -c1-16)
-            echo "key=pages-ocr-v2-$script-$index" >> "$GITHUB_OUTPUT"
-            echo "prefix=pages-ocr-v2-$script-" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Restore OCR text from an earlier build
-        id: ocr-cache
-        if: steps.ocr-key.outputs.key != ''
-        uses: actions/cache/restore@v4
-        with:
-          path: _ocr_cache
-          key: ${{ steps.ocr-key.outputs.key }}
-          restore-keys: |
-            ${{ steps.ocr-key.outputs.key }}-
-            ${{ steps.ocr-key.outputs.prefix }}
-
-      - name: Materialize verified OCR text from existing release assets
-        id: ocr-materialize
-        shell: bash
-        env:
-          GITHUB_TOKEN: ${{ secrets.SFSC_DATA_TOKEN }}
-          SFSC_RELEASE_REPOSITORY_ALIASES: ${{ secrets.SFSC_RELEASE_REPOSITORY_ALIASES }}
-        run: |
-          set -euo pipefail
-          python3 scripts/test_materialize_pages_ocr.py
-          if [ -s _site/archive/ocr-index.json ]; then
-            python3 scripts/materialize_pages_ocr.py \
-              --index _site/archive/ocr-index.json \
-              --output-dir _ocr_cache/ocr \
-              --checkpoint-file _ocr_cache/checkpoints.jsonl \
-              --publish-dir _site/data/ocr \
-              --workers 6 \
-              --api-reserve 250 \
-              --max-api-requests 1800
-          else
-            echo "No OCR index is present in this data snapshot."
-          fi
-
-      - name: Save verified OCR progress for later builds
-        if: always() && steps.ocr-key.outputs.key != '' && steps.ocr-materialize.outcome != 'skipped'
-        uses: actions/cache/save@v4
-        with:
-          path: _ocr_cache
-          key: ${{ steps.ocr-key.outputs.key }}-${{ github.run_id }}-${{ github.run_attempt }}
+      # OCR text and its index stay in GitHub and are fetched through the
+      # data Worker when the viewer needs them. Never materialize them here.
 
       - name: Build keyed attorney judgment summaries
         shell: bash

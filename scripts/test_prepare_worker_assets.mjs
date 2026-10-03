@@ -24,16 +24,31 @@ const big = JSON.stringify({ rows: Array.from({ length: 400 }, (_, i) => ({ i, n
 
 // Oversized data files become .gz copies; small files and code stay as they are.
 {
-  const dir = site({ "index.html": "<!doctype html>", "data/small.json": "{}", "data/parties-facet.json": big, "archive/ocr-index.json": big, "judges.json": big });
+  const dir = site({ "index.html": "<!doctype html>", "data/small.json": "{}", "data/parties-facet.json": big, "archive/documents-index.json": big, "judges.json": big });
   try {
     const result = await prepareAssets(dir, { maxFileBytes: 1024, maxFiles: 10 });
     assert.deepEqual(result.problems, []);
-    assert.deepEqual(result.compressed.map((c) => c.path).sort(), ["archive/ocr-index.json", "data/parties-facet.json", "judges.json"]);
+    assert.deepEqual(result.compressed.map((c) => c.path).sort(), ["archive/documents-index.json", "data/parties-facet.json", "judges.json"]);
     assert.equal(existsSync(join(dir, "data/parties-facet.json")), false);
     assert.equal(gunzipSync(readFileSync(join(dir, "data/parties-facet.json.gz"))).toString(), big);
     assert.equal(readFileSync(join(dir, "data/small.json"), "utf8"), "{}");
     assert.equal(result.files, 5);
     assert.ok(result.largest.bytes <= 1024);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// OCR must stay in GitHub even when every file fits the size and count limits.
+{
+  const paths = ["data/ocr/a.json", "data/ocr-curated/a.json", "archive/ocr-index.json", "archive/ocr-index.json.gz", "archive/ocr-text-shards/ab.ndjson"];
+  const dir = site(Object.fromEntries(paths.map((path) => [path, "{}"] )));
+  try {
+    const result = await prepareAssets(dir);
+    assert.equal(result.problems.length, paths.length);
+    assert.ok(result.problems.every((problem) => problem.includes("is OCR data")));
+    assert.deepEqual(result.compressed, []);
+    for (const path of paths) assert.equal(readFileSync(join(dir, path), "utf8"), "{}", "source kept intact");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
