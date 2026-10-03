@@ -1697,4 +1697,39 @@ assert.match(pagesWorkflow, /node scripts\/test_build_attorney_judgment_profiles
     'OCR text and its index stay outside the site payload');
 }
 
+// The slim site omits the directory and case JSON. Exercise the actual
+// startup loader so probing missing site assets cannot return unnoticed.
+{
+  const dataBase = 'https://sfsc-data.amyc.us/master/';
+  const loaderStart = html.indexOf('  async function loadCaseDirectory() {');
+  const loaderEnd = html.indexOf('  function caseDirectoryBrowseIsCurrent()', loaderStart);
+  const constants = html.slice(html.indexOf('  const CASE_DIRECTORY_BASE ='), html.indexOf('  const CASE_SEARCH_API ='));
+  const requests = [];
+  const load = new Function('fetch', 'DATA_RAW_BASE', 'DATA_RAW_BASES', `
+    ${constants}
+    let caseDirectory = null, caseDirectoryError = null, caseDirectoryLoadPromise = null;
+    let caseDirectoryBase = CASE_DIRECTORY_BASE;
+    ${html.slice(html.indexOf('  function caseDirectoryUrlForBase('), html.indexOf('  function caseDirectoryUrl(path)'))}
+    ${html.slice(loaderStart, loaderEnd)}
+    return loadCaseDirectory;
+  `)(async (url) => {
+    requests.push(url);
+    assert.equal(url, `${dataBase}archive/case-directory/manifest.json`);
+    return { ok: true, json: async () => ({ prefixes: [], source_commit: 'a'.repeat(40) }) };
+  }, dataBase, [dataBase]);
+  await Promise.all([load(), load()]);
+  assert.equal(requests.length, 1, 'startup must share one request to the data Worker');
+  const roots = html.slice(html.indexOf('  const CASE_JSON_ROOTS ='), html.indexOf('  // \u2500\u2500 DOM handles.'));
+  const urls = new Function('DATA_RAW_BASES', `${roots}\nreturn caseJsonUrls;`)([dataBase]);
+  assert.deepEqual(urls('CGC24617294'), [
+    `${dataBase}archive/cases/CGC/24/CGC24617294.json`,
+    `${dataBase}archive/cases/CGC24617294.json`,
+  ]);
+  const caseData = fs.readFileSync(new URL('../assets/js/case-data.js', import.meta.url), 'utf8');
+  const helperStart = caseData.indexOf('const CASE_JSON_ROOTS =');
+  const helperEnd = caseData.indexOf('const completeDeferredReasons =', helperStart);
+  const helper = new Function('SFSC_DATA_RAW_BASE', `${caseData.slice(helperStart, helperEnd)}\nreturn caseJsonUrls;`)(dataBase);
+  assert.deepEqual(helper('CGC24617294'), urls('CGC24617294'), 'ruling links and case routes must use the same data Worker');
+}
+
 console.log('viewer static checks passed');

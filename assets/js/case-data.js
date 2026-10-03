@@ -836,7 +836,8 @@ const SFSC_DATA_BRANCH = 'master';
 // aimesy/sfsc-data is private; the viewer reads it through the data Worker
 // (worker/, README "Data Worker"), whose URLs mirror raw.githubusercontent.com.
 const SFSC_DATA_RAW_BASE = `https://sfsc-data.amyc.us/${SFSC_DATA_BRANCH}/`;
-const CASE_JSON_ROOTS = ['', SFSC_DATA_RAW_BASE];
+// Case JSON is omitted from the site build; request the data Worker directly.
+const CASE_JSON_ROOTS = [SFSC_DATA_RAW_BASE];
 const caseStatusRecordCache = new Map();
 const caseStatusFetchCache = new Map();
 let caseStatusUiInstalled = false;

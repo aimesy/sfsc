@@ -45,8 +45,10 @@ the data snapshot named by `SFSC_DATA_REPOSITORY` plus the case directory from
 `aimesy/sfsc-data`, and runs on every push to `master`, on each
 `sfsc-data-updated` dispatch, and by hand with a `data_ref`. It then deploys
 `_site` as the static assets of the Worker `sfsc` on `sfsc.amyc.us`
-(`site-worker/`). The viewer's own files are plain static assets. Every data
-path (`/data/*`, `/archive/*`, `/judges.json`) runs the Worker first: it
+(`site-worker/`). The viewer's own files are plain static assets. Case JSON and
+the case directory are omitted from the site assets; the viewer requests them
+directly from `sfsc-data.amyc.us` without probing a local copy. Every data path
+(`/data/*`, `/archive/*`, `/judges.json`) runs the Worker first: it
 answers only the site itself (by `Origin`, by `Sec-Fetch-Site: same-origin`,
 or by `Referer`), limits each IP address to 600 requests a minute, and marks
 every answer `X-Robots-Tag: noindex`. The amyc.us home page may also read

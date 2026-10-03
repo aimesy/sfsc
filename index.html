@@ -15023,7 +15023,8 @@ import {
   function linkRel(href) {
     return String(href || '').startsWith(DATA_WORKER_ROOT) ? 'noopener' : 'noopener noreferrer';
   }
-  const CASE_JSON_ROOTS = ['', ...DATA_RAW_BASES];
+  // Case JSON is omitted from the site build; request the data Worker directly.
+  const CASE_JSON_ROOTS = DATA_RAW_BASES;
 
   function caseJsonShardPath(safe) {
     const key = String(safe || '').toUpperCase();
@@ -15159,7 +15160,8 @@ import {
     criminalStatutes: 'table',
   };
   const CASE_TABS = ['overview', 'roa', 'documents', 'people', 'financials', 'tentatives', 'provenance'];
-  const CASE_DIRECTORY_BASE = 'archive/case-directory';
+  // The site build omits this directory; do not probe a missing local copy.
+  const CASE_DIRECTORY_BASE = `${DATA_RAW_BASE}archive/case-directory`;
   const CASE_DIRECTORY_RAW_BASES = DATA_RAW_BASES.map((base) => `${base}archive/case-directory`);
   const CASE_DIRECTORY_MANIFEST = CASE_DIRECTORY_BASE + '/manifest.json';
   const CASE_SEARCH_API = 'https://sfsc-search.134.195.91.83.sslip.io/v1/cases';
@@ -16253,15 +16255,14 @@ import {
     if (!caseDirectoryLoadPromise) {
       caseDirectoryLoadPromise = (async () => {
         let lastErr = null;
-        for (const base of [CASE_DIRECTORY_BASE, ...CASE_DIRECTORY_RAW_BASES]) {
+        for (const base of CASE_DIRECTORY_RAW_BASES) {
           try {
             const res = await fetch(caseDirectoryUrlForBase(base, 'manifest.json'), { cache: 'no-cache' });
             if (!res.ok) throw new Error('HTTP ' + res.status);
             const data = await res.json();
             if (!Array.isArray(data?.prefixes)) throw new Error('invalid manifest');
-            // Slim Pages deployments can omit archive/case-directory and fall
-            // back to raw.githubusercontent. Reject legacy generated manifests
-            // so the automatic browser cannot silently select stale data.
+            // Reject legacy generated manifests so the browser cannot
+            // silently select stale data from the data Worker.
             if (!data?.source_commit) throw new Error('stale legacy manifest');
             caseDirectoryBase = base;
             caseDirectory = data;
