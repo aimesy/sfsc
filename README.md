@@ -119,6 +119,22 @@ the limit Cloudflare answers error 1027 until midnight UTC; nothing is billed.
 Bot Fight Mode on `amyc.us` can challenge GitHub's runners, so the live checks
 after each deploy warn instead of failing on a challenge.
 
+The OCR materializer checkpoints each complete, hash-verified release asset
+in `_ocr_cache`. Actions saves that cache even if OCR or a later build step
+fails. Every retry validates cached sidecars before reusing them, and an
+updated OCR index reuses unchanged assets from the earlier cache. A run
+spends at most 1,800 asset API requests and leaves 250 requests available to
+the rest of the account. It stops on rate limiting, retains verified
+progress, and reports the reset time when GitHub supplies it. Rerun the
+workflow after the limit resets; do not erase the partial cache or publish
+an incomplete OCR materialization. Checkpoints stay out of the site upload,
+and the GitHub token never follows an asset redirect to the signed URL.
+
+The viewer's bulk access controls and bug reports open email drafts to
+`me@amyc.us`. Case history links open that case JSON at the selected commit
+through the data Worker. Historical statute PDFs also use the Worker and
+retain their page fragments and browser Referer.
+
 Tests: `node scripts/test_data_worker.mjs`, `node scripts/test_site_worker.mjs`
 and `node scripts/test_prepare_worker_assets.mjs`. To run a Worker locally,
 put `DATA_TOKEN=<token>` in `worker/.dev.vars` (git ignores it) and run

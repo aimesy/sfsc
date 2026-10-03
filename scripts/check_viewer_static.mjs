@@ -65,7 +65,8 @@ const clerkCategoryBuilder = fs.readFileSync(new URL('./index_clerk_categories.m
   .replace(/\r\n?/g, '\n');
 const judgeFacetBuilder = fs.readFileSync(new URL('./index_judges_cases.mjs', import.meta.url), 'utf8')
   .replace(/\r\n?/g, '\n');
-const pagesWorkflow = fs.readFileSync(new URL('../.github/workflows/pages.yml', import.meta.url), 'utf8');
+const pagesWorkflow = fs.readFileSync(new URL('../.github/workflows/pages.yml', import.meta.url), 'utf8')
+  .replace(/\r\n?/g, '\n');
 const profileRouteBuilder = fs.readFileSync(new URL('./build_entity_profile_route_shards.mjs', import.meta.url), 'utf8');
 
 const directProfileResolverStart = html.indexOf('  async function loadEntityProfileRecordByKey(kind, key, loadSession = null)');
@@ -1634,6 +1635,35 @@ assert.match(pagesWorkflow, /node scripts\/test_build_attorney_judgment_profiles
   }
   assert.match(html, /url = `\$\{DATA_WORKER_ROOT\}history\/\$\{path\.split\('\/'\)\.map\(encodeURIComponent\)\.join\('\/'\)\}`/,
     'case version history must come from the data Worker');
+  assert.doesNotMatch(html, /href="https:\/\/github\.com\/aimesy\/sfsc(?:-data)?(?:["/])/,
+    'viewer controls must not link into the private repositories');
+  assert.doesNotMatch(html, /data-bug-report-repo=|issues\/new|github\.com\/\$\{REPO\}\/commit/,
+    'reporting and version links must work without private GitHub access');
+  assert.equal((html.match(/data-bug-report-mailto="me@amyc\.us"/g) || []).length, 3,
+    'each workspace bug reporter must draft email to the supported contact');
+  assert.equal((html.match(/href="mailto:me@amyc\.us\?subject=SFSC%20bulk%20access"/g) || []).length, 3,
+    'each workspace must expose bulk access by email');
+  assert.match(html, /snapshot_url: \/\^\[0-9a-f\]\{40\}\$\/\.test\(row\.sha\)[\s\S]*?`\$\{DATA_WORKER_ROOT\}\$\{row\.sha\}\/\$\{path\}`/,
+    'version links must preserve the exact case JSON path and commit returned by history');
+
+  const hrefHelpers = html.slice(html.indexOf('  const DATA_WORKER_ROOT ='), html.indexOf('  const CASE_JSON_ROOTS ='));
+  const { dataWorkerHref, linkRel } = new Function(`const DATA_BRANCHES = ['master'];\n${hrefHelpers}\nreturn { dataWorkerHref, linkRel };`)();
+  const statute = dataWorkerHref('https://github.com/aimesy/sfsc/releases/download/criminal-statute-originals-2026-06-22/73Vol1_Chapters.pdf#page=2174');
+  assert.equal(statute, `${DATA_WORKER}aimesy/sfsc/releases/download/criminal-statute-originals-2026-06-22/73Vol1_Chapters.pdf#page=2174`);
+  assert.equal(linkRel(statute), 'noopener', 'historical statute PDFs must retain the Referer needed by the Worker');
+  const citationStart = html.indexOf('  function criminalChargeCitationHtml(row) {');
+  const citationEnd = html.indexOf('  function criminalChargeClassHtml(row) {', citationStart);
+  const citation = new Function('dataWorkerHref', 'linkRel', 'safeHttpHref', 'cleanBr', 'esc',
+    `${html.slice(citationStart, citationEnd)}\nreturn criminalChargeCitationHtml;`)(dataWorkerHref, linkRel, (v) => v || '', (v) => v || '', (v) => String(v));
+  assert.match(citation({ citation: 'PC 415', url: 'https://github.com/aimesy/sfsc/releases/download/t/statute.pdf#page=2' }),
+    /sfsc-data\.amyc\.us\/aimesy\/sfsc\/releases\/download\/t\/statute\.pdf#page=2" target="_blank" rel="noopener"/);
+
+  const historyStart = html.indexOf('  function renderCaseVersionHistory(rows) {');
+  const historyEnd = html.indexOf('  async function hydrateCaseVersionHistory(rec) {', historyStart);
+  const history = new Function('table', 'safeHttpHref', 'esc', 'fmtStamp', 'linkRel',
+    `${html.slice(historyStart, historyEnd)}\nreturn renderCaseVersionHistory;`)((_, rows) => rows, (v) => v || '', (v) => String(v), (v) => v, linkRel);
+  assert.equal(history([{ sha: 'a'.repeat(40), short_sha: 'aaaaaaa', html_url: 'https://github.com/aimesy/sfsc-data/commit/aaa' }])[0][1], 'aaaaaaa');
+  assert.match(history([{ sha: 'a'.repeat(40), snapshot_url: `${DATA_WORKER}${'a'.repeat(40)}/archive/cases/CGC/24/test.json` }])[0][1], /rel="noopener"/);
   const list = (src, name) => JSON.parse((new RegExp(`const ${name} = (\\[[^\\]]*\\]);`).exec(src)?.[1] || 'null').replace(/'/g, '"'));
   assert.deepEqual(list(html, 'DATA_WORKER_RELEASE_REPOS'), list(worker, 'RELEASE_REPOS'),
     'the viewer must send exactly the release repositories the Worker serves');
@@ -1661,6 +1691,10 @@ assert.match(pagesWorkflow, /node scripts\/test_build_attorney_judgment_profiles
   assert.match(pagesWorkflow, /repository_dispatch:\n    types: \[sfsc-data-updated\]/,
     'data updates must still redeploy the site');
   assert.match(pagesWorkflow, /data_ref:\n        description:/, 'manual runs must still accept a data ref');
+  assert.match(pagesWorkflow, /--checkpoint-file _ocr_cache\/checkpoints\.jsonl[\s\S]*?--publish-dir _site\/data\/ocr[\s\S]*?--api-reserve 250/,
+    'the build must keep verified OCR checkpoints separate from published assets and reserve API capacity');
+  assert.match(pagesWorkflow, /Save verified OCR progress[\s\S]*?if: always\(\)[\s\S]*?path: _ocr_cache[\s\S]*?github\.run_id[\s\S]*?github\.run_attempt/,
+    'failed attempts must save resumable OCR under an immutable, unique cache key');
 }
 
 console.log('viewer static checks passed');

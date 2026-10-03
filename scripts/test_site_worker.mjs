@@ -190,7 +190,7 @@ async function site(path, { method = "GET", headers = {}, e = env() } = {}) {
 // robots.txt is the approved site-wide policy, published from the repository
 // root as a static asset (root_files in the workflow), not made up by the Worker.
 {
-  const robots = readFileSync(new URL("../robots.txt", import.meta.url), "utf8");
+  const robots = readFileSync(new URL("../robots.txt", import.meta.url), "utf8").replace(/\r\n?/g, "\n");
   assert.match(robots, /^# Search engines welcome; AI training is not\.\nUser-agent: \*\nContent-Signal: search=yes, ai-train=no\nAllow: \/\n/);
   assert.match(robots, /\nUser-agent: GPTBot\n[\s\S]*\nDisallow: \/\n$/);
   const workflow = readFileSync(new URL("../.github/workflows/pages.yml", import.meta.url), "utf8");

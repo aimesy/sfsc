@@ -23,7 +23,7 @@ class MaterializePagesOcrTests(unittest.TestCase):
             None,
         )
         with (
-            mock.patch.object(module.urllib.request, "urlopen", side_effect=error) as opener,
+            mock.patch.object(module, "open_asset", side_effect=error) as opener,
             mock.patch.object(module.time, "sleep") as sleeper,
             self.assertRaises(urllib.error.HTTPError),
         ):
@@ -63,6 +63,152 @@ class MaterializePagesOcrTests(unittest.TestCase):
             self.assertEqual(result["documents"], 1)
             written = json.loads((output / f"{sha}.json").read_text(encoding="utf-8"))
             self.assertEqual(written["text"], "verified OCR text")
+
+    def test_failed_run_retains_verified_work_and_retry_fetches_only_missing_asset(self) -> None:
+        first, second = "a" * 64, "b" * 64
+        urls = {sha: f"https://github.com/aimesy/sfsc/releases/download/ocr-test/{sha}.json" for sha in (first, second)}
+        index = {"documents": [{"sha256": sha, "plain_text_url": urls[sha]} for sha in (first, second)]}
+        fetched = []
+
+        def fetcher(url):
+            fetched.append(url)
+            if url == urls[second]:
+                raise module.ApiBudgetExceeded("rate limit reset pending")
+            return json.dumps({"sha256": first, "text": "complete first text"}).encode()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            index_path = root / "index.json"
+            index_path.write_text(json.dumps(index))
+            output, published = root / "cache", root / "site"
+            with self.assertRaisesRegex(RuntimeError, "1/2 verified documents retained"):
+                module.materialize(index_path, output, publish_dir=published, workers=1, fetcher=fetcher)
+            self.assertTrue((output / f"{first}.json").exists())
+            self.assertFalse(published.exists(), "incomplete OCR must not be published")
+            fetched.clear()
+
+            def retry(url):
+                fetched.append(url)
+                self.assertEqual(url, urls[second])
+                return json.dumps({"sha256": second, "text": "complete second text"}).encode()
+
+            result = module.materialize(index_path, output, publish_dir=published, workers=1, fetcher=retry)
+            self.assertEqual(fetched, [urls[second]])
+            self.assertEqual(result["reused"], 1)
+            self.assertEqual(sorted(p.name for p in published.iterdir()), [f"{first}.json", f"{second}.json"])
+            # A complete restored cache makes no budget/API request at all.
+            with mock.patch.object(module, "github_api_budget", side_effect=AssertionError("unnecessary API check")):
+                result = module.materialize(index_path, output, token="token", publish_dir=published)
+            self.assertEqual(result["reused"], 2)
+
+    def test_changed_index_asset_and_corrupted_cache_are_downloaded_again(self) -> None:
+        sha = "c" * 64
+        row = {"sha256": sha, "plain_text_url": f"https://github.com/aimesy/sfsc/releases/download/v1/{sha}.json"}
+        payload = json.dumps({"sha256": sha, "text": "complete OCR"}).encode()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            index_path, output = root / "index.json", root / "ocr"
+            index_path.write_text(json.dumps({"documents": [row]}))
+            module.materialize(index_path, output, fetcher=lambda _: payload)
+            (output / f"{sha}.json").write_text(json.dumps({"sha256": sha, "text": "corrupted text"}))
+            fetcher = mock.Mock(return_value=payload)
+            self.assertEqual(module.materialize(index_path, output, fetcher=fetcher)["reused"], 0)
+            fetcher.assert_called_once()
+            row["plain_text_url"] = row["plain_text_url"].replace("/v1/", "/v2/")
+            index_path.write_text(json.dumps({"documents": [row]}))
+            fetcher.reset_mock()
+            self.assertEqual(module.materialize(index_path, output, fetcher=fetcher)["reused"], 0)
+            fetcher.assert_called_once_with(row["plain_text_url"])
+
+    def test_cache_survives_interrupted_checkpoint_append(self) -> None:
+        first, second = "1" * 64, "2" * 64
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            index_path, output = root / "index.json", root / "ocr"
+            rows = [{"sha256": sha, "plain_text_url": f"https://github.com/aimesy/sfsc/releases/download/test/{sha}.json"} for sha in (first, second)]
+            index_path.write_text(json.dumps({"documents": rows[:1]}))
+            module.materialize(index_path, output, fetcher=lambda _: json.dumps({"sha256": first, "text": "first"}).encode())
+            checkpoint = root / ".ocr-checkpoints.jsonl"
+            with checkpoint.open("a") as stream:
+                stream.write('{"interrupted":')
+            index_path.write_text(json.dumps({"documents": rows}))
+            result = module.materialize(index_path, output, fetcher=lambda _: json.dumps({"sha256": second, "text": "second"}).encode())
+            self.assertEqual(result["reused"], 1)
+            result = module.materialize(index_path, output, fetcher=mock.Mock(side_effect=AssertionError("should reuse")))
+            self.assertEqual(result["reused"], 2)
+
+    def test_api_budget_reserves_capacity_and_obeys_decreasing_response_headers(self) -> None:
+        budget = module.ApiBudget(254, reserve=250, maximum=1800, reset=1800000000)
+        budget.check(consume=True)
+        self.assertEqual(budget.remaining, 3)
+        budget.observe({"X-RateLimit-Remaining": "251", "X-RateLimit-Reset": "1800000100"})
+        self.assertEqual(budget.remaining, 1)
+        budget.observe({"X-RateLimit-Remaining": "4999"})
+        self.assertEqual(budget.remaining, 1, "a response from another region must not grow the budget")
+        budget.check(consume=True)
+        with self.assertRaisesRegex(module.ApiBudgetExceeded, "checkpointed"):
+            budget.check()
+
+    def test_empty_api_budget_prevents_asset_request(self) -> None:
+        with mock.patch.object(module, "open_asset") as opener:
+            with self.assertRaises(module.ApiBudgetExceeded):
+                module.fetch_asset("https://api.github.com/repos/aimesy/sfsc/releases/assets/123", budget=module.ApiBudget(250))
+        opener.assert_not_called()
+
+    def test_budget_stops_scheduling_after_verified_asset_and_retry_resumes(self) -> None:
+        shas = [digit * 64 for digit in "123"]
+        rows = [{
+            "sha256": sha,
+            "plain_text_url": f"https://github.com/aimesy/sfsc/releases/download/test/{sha}.json",
+            "ocr_json": {"api_url": f"https://api.github.com/repos/aimesy/sfsc/releases/assets/{number}"},
+        } for number, sha in enumerate(shas, 1)]
+        downloaded = []
+
+        def asset(url, *, token, budget):
+            if not url.startswith("https://api.github.com/"):
+                raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+            budget.check(consume=True)
+            sha = shas[int(url.rsplit("/", 1)[1]) - 1]
+            downloaded.append(sha)
+            return json.dumps({"sha256": sha, "text": "complete OCR"}).encode()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            index, output = root / "index.json", root / "cache"
+            index.write_text(json.dumps({"documents": rows}))
+            with (
+                mock.patch.object(module, "github_api_budget", return_value=module.ApiBudget(251)),
+                mock.patch.object(module, "fetch_asset", side_effect=asset),
+                self.assertRaisesRegex(RuntimeError, "1/3 verified documents retained"),
+            ):
+                module.materialize(index, output, token="token", workers=1)
+            self.assertEqual(downloaded, shas[:1], "no queued requests may run after the budget stop")
+            with (
+                mock.patch.object(module, "github_api_budget", return_value=module.ApiBudget(5000)),
+                mock.patch.object(module, "fetch_asset", side_effect=asset),
+            ):
+                result = module.materialize(index, output, token="token", workers=1)
+            self.assertEqual(downloaded, shas, "the retry must fetch only the missing assets")
+            self.assertEqual(result["reused"], 1)
+
+    def test_rate_limit_stops_without_retry_and_asset_redirect_never_forwards_token(self) -> None:
+        url = "https://api.github.com/repos/aimesy/sfsc/releases/assets/123"
+        error = urllib.error.HTTPError(url, 403, "Forbidden", {"X-RateLimit-Remaining": "0"}, None)
+        with (
+            mock.patch.object(module, "open_asset", side_effect=error) as opener,
+            mock.patch.object(module.time, "sleep") as sleeper,
+            self.assertRaises(module.ApiBudgetExceeded),
+        ):
+            module.fetch_asset(url, token="private-token", budget=module.ApiBudget(5000))
+        opener.assert_called_once()
+        sleeper.assert_not_called()
+        budget = module.ApiBudget(5000)
+        redirected = module.AssetRedirectHandler(budget).redirect_request(
+            module.urllib.request.Request(url, headers={"Authorization": "Bearer private-token"}),
+            None, 302, "Found", {"X-RateLimit-Remaining": "300"}, "https://release-assets.githubusercontent.com/signed",
+        )
+        self.assertFalse(redirected.has_header("Authorization"))
+        self.assertEqual(budget.remaining, 50)
 
     def test_authenticated_materialization_uses_public_asset_before_private_fallback(self) -> None:
         sha = "9" * 64
