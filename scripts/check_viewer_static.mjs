@@ -1647,16 +1647,16 @@ assert.match(pagesWorkflow, /node scripts\/test_build_attorney_judgment_profiles
     'version links must preserve the exact case JSON path and commit returned by history');
 
   const hrefHelpers = html.slice(html.indexOf('  const DATA_WORKER_ROOT ='), html.indexOf('  const CASE_JSON_ROOTS ='));
-  const { dataWorkerHref, linkRel } = new Function(`const DATA_BRANCHES = ['master'];\n${hrefHelpers}\nreturn { dataWorkerHref, linkRel };`)();
+  const { dataWorkerHref, linkRel } = new Function(`const DATA_REPO = 'aimesy/sfsc-data'; const DATA_BRANCHES = ['master'];\n${hrefHelpers}\nreturn { dataWorkerHref, linkRel };`)();
   const statute = dataWorkerHref('https://github.com/aimesy/sfsc/releases/download/criminal-statute-originals-2026-06-22/73Vol1_Chapters.pdf#page=2174');
-  assert.equal(statute, `${DATA_WORKER}aimesy/sfsc/releases/download/criminal-statute-originals-2026-06-22/73Vol1_Chapters.pdf#page=2174`);
+  assert.equal(statute, `${DATA_WORKER}aimesy/sfsc-data/releases/download/criminal-statute-originals-2026-06-22/73Vol1_Chapters.pdf#page=2174`);
   assert.equal(linkRel(statute), 'noopener', 'historical statute PDFs must retain the Referer needed by the Worker');
   const citationStart = html.indexOf('  function criminalChargeCitationHtml(row) {');
   const citationEnd = html.indexOf('  function criminalChargeClassHtml(row) {', citationStart);
   const citation = new Function('dataWorkerHref', 'linkRel', 'safeHttpHref', 'cleanBr', 'esc',
     `${html.slice(citationStart, citationEnd)}\nreturn criminalChargeCitationHtml;`)(dataWorkerHref, linkRel, (v) => v || '', (v) => v || '', (v) => String(v));
   assert.match(citation({ citation: 'PC 415', url: 'https://github.com/aimesy/sfsc/releases/download/t/statute.pdf#page=2' }),
-    /sfsc-data\.amyc\.us\/aimesy\/sfsc\/releases\/download\/t\/statute\.pdf#page=2" target="_blank" rel="noopener"/);
+    /sfsc-data\.amyc\.us\/aimesy\/sfsc-data\/releases\/download\/t\/statute\.pdf#page=2" target="_blank" rel="noopener"/);
   assert.equal(citation({
     citation: 'HS 11351',
     url: 'https://github.com/aimesy/sfsc/releases/download/criminal-statute-originals-2026-06-22/73Vol1_Chapters.pdf#page=2174',

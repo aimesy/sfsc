@@ -15005,6 +15005,7 @@ import {
 
   // A release download; those in the private repositories go through the data Worker.
   function releaseDownloadHref(repo, tag, asset) {
+    if (repo === 'aimesy/sfsc') repo = DATA_REPO;
     const path = `${repo}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(asset)}`;
     return DATA_WORKER_RELEASE_REPOS.includes(repo) ? `${DATA_WORKER_ROOT}${path}` : `https://github.com/${path}`;
   }
@@ -15014,8 +15015,8 @@ import {
     const text = String(href || '');
     const raw = /^https:\/\/raw\.githubusercontent\.com\/aimesy\/sfsc-data\/(.+)$/.exec(text);
     if (raw) return `${DATA_WORKER_ROOT}${raw[1]}`;
-    const release = /^https:\/\/github\.com\/(aimesy\/sfsc(?:-data)?)\/releases\/download\/(.+)$/.exec(text);
-    if (release && DATA_WORKER_RELEASE_REPOS.includes(release[1])) return `${DATA_WORKER_ROOT}${release[1]}/releases/download/${release[2]}`;
+    const release = /^https:\/\/(?:github\.com|sfsc-data\.amyc\.us)\/(aimesy\/sfsc(?:-data)?)\/releases\/download\/(.+)$/.exec(text);
+    if (release && DATA_WORKER_RELEASE_REPOS.includes(release[1])) return `${DATA_WORKER_ROOT}${DATA_REPO}/releases/download/${release[2]}`;
     return text;
   }
 
@@ -16843,7 +16844,7 @@ import {
     if (source.startsWith('https://github.com/')) path = source.slice('https://github.com/'.length);
     else if (source.startsWith(DATA_WORKER_ROOT)) path = source.slice(DATA_WORKER_ROOT.length);
     if (!suffix.test(path) || path.includes('..')) return '';
-    return `${DATA_WORKER_ROOT}${path}`;
+    return `${DATA_WORKER_ROOT}${path.replace(/^aimesy\/sfsc\//, 'aimesy/sfsc-data/')}`;
   }
 
   function validateOcrSidecar(sidecar, expectedSha) {
@@ -21212,7 +21213,7 @@ import {
     }
     const releaseRepo = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(String(d.release_repo || ''))
       ? String(d.release_repo)
-      : REPO;
+      : DATA_REPO;
     const releaseAsset = d.asset_name || d.release_asset;
     if (d.release_tag && releaseAsset) {
       return safeHttpHref(releaseDownloadHref(releaseRepo, d.release_tag, releaseAsset));
@@ -31106,12 +31107,13 @@ import {
       return '';
     }
   };
-  const SB_RELEASE_REPO = 'aimesy/sfsc';
+  const SB_RELEASE_REPO = 'aimesy/sfsc-data';
   // The private repositories, read through the data Worker (worker/, README "Data Worker").
   const SB_DATA_WORKER_ROOT = 'https://sfsc-data.amyc.us/';
   const SB_DATA_WORKER_RELEASE_REPOS = ['aimesy/sfsc-data', 'aimesy/sfsc'];
   const SB_DATA_RAW_BASE = `${SB_DATA_WORKER_ROOT}master/`;
   function sbReleaseDownloadHref(repo, tag, asset) {
+    if (repo === 'aimesy/sfsc') repo = SB_RELEASE_REPO;
     const path = `${repo}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(asset)}`;
     return SB_DATA_WORKER_RELEASE_REPOS.includes(repo) ? `${SB_DATA_WORKER_ROOT}${path}` : `https://github.com/${path}`;
   }
@@ -31119,8 +31121,8 @@ import {
     const text = String(href || '');
     const raw = /^https:\/\/raw\.githubusercontent\.com\/aimesy\/sfsc-data\/(.+)$/.exec(text);
     if (raw) return `${SB_DATA_WORKER_ROOT}${raw[1]}`;
-    const release = /^https:\/\/github\.com\/(aimesy\/sfsc(?:-data)?)\/releases\/download\/(.+)$/.exec(text);
-    if (release && SB_DATA_WORKER_RELEASE_REPOS.includes(release[1])) return `${SB_DATA_WORKER_ROOT}${release[1]}/releases/download/${release[2]}`;
+    const release = /^https:\/\/(?:github\.com|sfsc-data\.amyc\.us)\/(aimesy\/sfsc(?:-data)?)\/releases\/download\/(.+)$/.exec(text);
+    if (release && SB_DATA_WORKER_RELEASE_REPOS.includes(release[1])) return `${SB_DATA_WORKER_ROOT}${SB_RELEASE_REPO}/releases/download/${release[2]}`;
     return text;
   }
   function sbLinkRel(href) {

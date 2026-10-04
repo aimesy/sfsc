@@ -281,12 +281,13 @@ assert.deepEqual(RELEASE_REPOS, ["aimesy/sfsc-data", "aimesy/sfsc"]);
 const NAME = "12ff77f31e066b60f6d1a212e4db19f156e17685930f4718f9dd96dd5d89dd16.pdf";
 const TAGGED = `/aimesy/sfsc/releases/download/docs-2026-08-08/${NAME}`;
 {
-  assert.deepEqual(route(TAGGED), { kind: "asset", repo: "aimesy/sfsc", tag: "docs-2026-08-08", name: NAME });
+  assert.deepEqual(route(TAGGED), { kind: "asset", repo: REPO, tag: "docs-2026-08-08", name: NAME });
+  assert.deepEqual(route(`/releases/download/docs-2026-08-08/${NAME}`), { kind: "asset", repo: REPO, tag: "docs-2026-08-08", name: NAME });
   assert.deepEqual(route(`/aimesy/sfsc-data/releases/download/docs-2026-09-28/${NAME}`), { kind: "asset", repo: "aimesy/sfsc-data", tag: "docs-2026-09-28", name: NAME });
   for (const bad of [
     "/aimesy/sfsc/releases/download/docs-1/x.tar.zst", "/aimesy/sfsc/releases/download/docs-1/a/b.pdf", "/aimesy/sfsc/releases/download/docs-1/..pdf",
     "/aimesy/sfsc/releases/download/docs 1/x.pdf", "/aimesy/sfsc/releases/latest", "/aimesy/sfsc/releases/download//x.pdf",
-    "/aimesy/mfa-data/releases/download/t/x.pdf", "/releases/download/docs-1/x.pdf", "/aimesy/sfsc-ops/releases/download/t/x.pdf",
+    "/aimesy/mfa-data/releases/download/t/x.pdf", "/aimesy/sfsc-ops/releases/download/t/x.pdf",
   ]) assert.equal(route(bad), null, `${bad} must be refused`);
 
   const { res, sent } = await gateway(`${TAGGED}?x=1`, { headers: { Origin: SITE, Range: "bytes=0-9" } });
@@ -304,7 +305,7 @@ const TAGGED = `/aimesy/sfsc/releases/download/docs-2026-08-08/${NAME}`;
   for (const repo of RELEASE_REPOS) {
     for (const name of [jsonName, shardName]) {
       const path = `/${repo}/releases/download/ocr-2026-07-04/${name}`;
-      assert.deepEqual(route(path), { kind: "asset", repo, tag: "ocr-2026-07-04", name });
+      assert.deepEqual(route(path), { kind: "asset", repo: REPO, tag: "ocr-2026-07-04", name });
       assert.equal((await gateway(path)).res.status, 403, "OCR requires an approved viewer origin");
       const allowed = await gateway(path, { headers: { Origin: SITE } });
       assert.equal(allowed.res.status, 200);
@@ -349,9 +350,9 @@ const TAGGED = `/aimesy/sfsc/releases/download/docs-2026-08-08/${NAME}`;
   const { res, calls } = await release("/_assets/aimesy/sfsc/docs-2026-08-08", {
     e: { DATA_TOKEN: "t0ken" },
     upstream: (url) => {
-      if (url.endsWith("/repos/aimesy/sfsc/releases/tags/docs-2026-08-08")) return Response.json({ id: 77 });
-      if (url.includes("/repos/aimesy/sfsc/releases/77/assets?per_page=100&page=1")) return Response.json(page(100, 0));
-      if (url.includes("/repos/aimesy/sfsc/releases/77/assets?per_page=100&page=2")) return Response.json(page(3, 100));
+      if (url.endsWith("/repos/aimesy/sfsc-data/releases/tags/docs-2026-08-08")) return Response.json({ id: 77 });
+      if (url.includes("/repos/aimesy/sfsc-data/releases/77/assets?per_page=100&page=1")) return Response.json(page(100, 0));
+      if (url.includes("/repos/aimesy/sfsc-data/releases/77/assets?per_page=100&page=2")) return Response.json(page(3, 100));
       return new Response("unexpected", { status: 500 });
     },
   });
@@ -378,17 +379,17 @@ const TAGGED = `/aimesy/sfsc/releases/download/docs-2026-08-08/${NAME}`;
   const calls = [];
   const fetchImpl = async (url, init) => {
     calls.push({ url, init });
-    if (url === "https://api.github.com/repos/aimesy/sfsc/releases/assets/4242") {
+    if (url === "https://api.github.com/repos/aimesy/sfsc-data/releases/assets/4242") {
       return new Response(null, { status: 302, headers: { Location: "https://release-assets.githubusercontent.com/github-production-release-asset/1/x?sig=abc" } });
     }
     return new Response("%PDF-1.7", { status: 200, headers: { "Content-Length": "8", "Content-Type": "application/octet-stream", ETag: '"e1"' } });
   };
   const looked = [];
-  const lookup = async (repo, tag, fresh) => { looked.push([repo, tag, fresh]); return repo === "aimesy/sfsc" && tag === "docs-2026-08-08" ? { [NAME]: 4242 } : null; };
+  const lookup = async (repo, tag, fresh) => { looked.push([repo, tag, fresh]); return repo === "aimesy/sfsc-data" && tag === "docs-2026-08-08" ? { [NAME]: 4242 } : null; };
   const res = await handleRelease(new Request(`${BASE}${TAGGED}`), { DATA_TOKEN: "t0ken" }, fetchImpl, lookup);
   assert.equal(res.status, 200);
   assert.equal(await res.text(), "%PDF-1.7");
-  assert.deepEqual(looked, [["aimesy/sfsc", "docs-2026-08-08", false]], "a name in the cached map needs no second lookup");
+  assert.deepEqual(looked, [["aimesy/sfsc-data", "docs-2026-08-08", false]], "a name in the cached map needs no second lookup");
   assert.equal(calls[0].init.headers.Authorization, "Bearer t0ken");
   assert.equal(calls[0].init.redirect, "manual");
   assert.equal("Authorization" in calls[1].init.headers, false, "the token never follows the redirect");

@@ -42,9 +42,9 @@ const sidecar = (sha256 = sha, text = 'Full OCR 😀') => ({ sha256, text, store
   const app = viewer(missing);
   assert.deepEqual(app.ocrIndexUrls(), [`${BASE}archive/ocr-index.json`]);
   assert.deepEqual(app.ocrTextShardUrls('ab'), [`${BASE}archive/ocr-text-shards/ab.ndjson`]);
-  assert.equal(app.ocrReleaseAssetUrl(direct), `${ROOT}${direct.slice('https://github.com/'.length)}`);
-  assert.equal(app.ocrReleaseAssetUrl(released), `${ROOT}${released.slice('https://github.com/'.length)}`);
-  assert.equal(app.ocrReleaseAssetUrl(`${ROOT}${released.slice('https://github.com/'.length)}`), `${ROOT}${released.slice('https://github.com/'.length)}`);
+  assert.equal(app.ocrReleaseAssetUrl(direct), `${ROOT}${direct.slice('https://github.com/'.length).replace('aimesy/sfsc/', 'aimesy/sfsc-data/')}`);
+  assert.equal(app.ocrReleaseAssetUrl(released), `${ROOT}${released.slice('https://github.com/'.length).replace('aimesy/sfsc/', 'aimesy/sfsc-data/')}`);
+  assert.equal(app.ocrReleaseAssetUrl(`${ROOT}${released.slice('https://github.com/'.length)}`), `${ROOT}${released.slice('https://github.com/'.length).replace('aimesy/sfsc/', 'aimesy/sfsc-data/')}`);
   for (const url of [
     direct.replace('github.com', 'evil.example'), direct.replace('github.com', 'github.com.evil.example'),
     direct.replace('github.com/', 'github.com@evil.example/'), direct.replace('aimesy/sfsc/', 'aimesy/other/'),

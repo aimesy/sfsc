@@ -82,11 +82,11 @@ export function route(pathname) {
   if (pathname === "/ref") return { kind: "ref" };
   if (pathname.includes("..") || pathname.includes("//")) return null;
   const rest = pathname.slice(1);
-  if (rest.startsWith("aimesy/")) {
-    const a = ASSET_PATH.exec(rest);
+  if (rest.startsWith("aimesy/") || rest.startsWith("releases/download/")) {
+    const a = ASSET_PATH.exec(rest.startsWith("releases/download/") ? `${REPO}/${rest}` : rest);
     return a && RELEASE_REPOS.includes(a[1]) && (
       a[3].endsWith(".pdf") || (OCR_RELEASE_TAG.test(a[2]) && OCR_ASSET_NAME.test(a[3]))
-    ) ? { kind: "asset", repo: a[1], tag: a[2], name: a[3] } : null;
+    ) ? { kind: "asset", repo: REPO, tag: a[2], name: a[3] } : null;
   }
   if (rest.startsWith("history/")) {
     const h = HISTORY_PATH.exec(rest);
@@ -268,6 +268,7 @@ function json(status, body, cacheControl) {
 // Internal (never routed by the gateway): name -> asset id for one release,
 // from the API, so an asset miss costs one cached lookup, not a page walk.
 async function assetMap(repo, tag, env, fetchImpl) {
+  if (repo === "aimesy/sfsc") repo = REPO;
   const headers = upstreamHeaders(env, { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": API_VERSION });
   try {
     const rel = await fetchImpl(`https://api.github.com/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`, { headers });
