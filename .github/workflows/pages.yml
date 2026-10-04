@@ -222,6 +222,7 @@ jobs:
         run: |
           node scripts/check_viewer_static.mjs
           node scripts/test_viewer_ocr.mjs
+          node scripts/test_data_session.mjs
           node scripts/test_tentative_viewer.mjs
       - name: Test the site Worker and its asset preparation
         run: |

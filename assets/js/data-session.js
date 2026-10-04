@@ -88,6 +88,9 @@ function turnstileReady(timeoutMs = 20000) {
 // seen. Built here so no page needs markup or styles for it.
 let overlay = null;
 let widgetSlot = null;
+// The slot is shared by every Worker session on this page, so its widget
+// must be shared too. A check for another origin removes the prior widget.
+let widgetId = null;
 function checkBox() {
   if (overlay) return overlay;
   overlay = document.createElement("div");
@@ -126,7 +129,6 @@ function showBox(on) {
 export function createDataSession({ root, match = null, onCheck = null }) {
   let sessionPromise = null;
   let refreshing = null;
-  let widgetId = null;
   let pendingCheck = null;
   let failedChecks = 0;
   let checkVisible = false;
@@ -142,7 +144,10 @@ export function createDataSession({ root, match = null, onCheck = null }) {
       // A new check replaces any earlier one, which must not wait forever.
       pendingCheck?.(new Error("The human check was restarted."));
       pendingCheck = reject;
-      if (widgetId !== null) ts.remove(widgetId);
+      if (widgetId !== null) {
+        ts.remove(widgetId);
+        widgetId = null;
+      }
       const options = {
         sitekey: TURNSTILE_SITEKEY,
         appearance: visible ? "always" : "interaction-only",
@@ -157,6 +162,12 @@ export function createDataSession({ root, match = null, onCheck = null }) {
       };
       if (visible) options.action = VISIBLE_ACTION;
       widgetId = ts.render(widgetSlot, options);
+      if (widgetId === undefined || widgetId === null) {
+        widgetId = null;
+        showBox(false);
+        reject(new Error("The human check could not start."));
+        return;
+      }
       if (visible) showBox(true);
     })));
   }

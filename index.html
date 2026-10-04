@@ -6038,7 +6038,7 @@
 // passes Turnstile first, sends the cookie, starts a new session once after a
 // 401, and throws the Worker's own message for a refusal. This module runs
 // before the viewer's modules below.
-import { createDataSession, installFetchGuard } from './assets/js/data-session.js?v=20261003-browser-check';
+import { createDataSession, installFetchGuard } from './assets/js/data-session.js?v=20261004-widget-lifecycle';
 const SITE_DATA_PATH = /^\/(?:data|archive)\/|^\/judges\.json$/;
 const checking = (on) => {
   const sync = document.getElementById('cs-sync');
