@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { gzipSync, gunzipSync } from "node:zlib";
-import { handleSite, isGated, GATED_PATHS, HOME_PATHS, documentKey, OPEN_PATHS } from "../site-worker/index.js";
+import { handleSite, isGated, GATED_PATHS, HOME_PATHS, documentKey, OPEN_PATHS, isOpenPath } from "../site-worker/index.js";
 import { checkGate } from "../worker/gate.contract.mjs";
 
 const SITE = "https://sfsc.amyc.us";
@@ -250,9 +250,24 @@ async function site(path, { method = "GET", headers = {}, e = env() } = {}) {
   for (const index of ["/data/manifest.json", "/judges.json", "/data/litigants.json", "/archive/case-directory/manifest.json"]) {
     assert.equal(documentKey(index), null, `${index} is an index file`);
   }
-  assert.deepEqual(OPEN_PATHS, [...HOME_PATHS, "/judges.json", "/data/case-category-statistics.json"]);
-  // Exact paths only: nothing under a prefix of an open file is open.
-  for (const p of ["/data/case-category-statistics.json.gz", "/judges.json/x", "/data/case-category-statistics"]) assert.equal(OPEN_PATHS.includes(p), false, p);
+  assert.deepEqual(OPEN_PATHS.slice(0, HOME_PATHS.length), HOME_PATHS);
+  // The statistics preview's files: exact names, and the shard and topic shapes.
+  for (const p of [
+    "/judges.json", "/data/case-category-statistics.json", "/data/clerk-categories.json", "/data/judge-facet.json",
+    "/data/location-facet.json", "/data/status-facet.json", "/data/outcome-facet.json", "/data/profile-metrics-manifest.json",
+    "/data/attorney-practice-rankings.json", "/data/profile-metrics-judicial_officers-000.json",
+    "/data/profile-metrics-attorneys-000.json", "/data/profile-metrics-litigants-003.json",
+    "/data/attorney-practice-rankings/all_matters.json", "/data/attorney-practice-rankings/family_child_custody_support_parentage.json",
+  ]) assert.equal(isOpenPath(p), true, p);
+  // Nothing else: no prefix, no other shape, no docket or per case file.
+  for (const p of [
+    "/data/case-category-statistics.json.gz", "/judges.json/x", "/data/case-category-statistics", "/data/judge-cases.json",
+    "/data/location-cases.json", "/data/profile-metrics.json", "/data/profile-metrics-judges-000.json",
+    "/data/profile-metrics-litigants-0000.json", "/data/profile-metrics-litigants-000.json.gz",
+    "/data/attorney-practice-rankings/all_matters.txt", "/data/attorney-practice-rankings/sub/x.json",
+    "/data/attorney-practice-rankings/../litigants.json", "/data/attorney-practice-rankings.txt", "/data/litigants.json",
+    "/data/case-representation/CGC/CGC24617294.json", "/archive/cases/CGC24617294.json", "/data/entity-profiles-manifest.json",
+  ]) assert.equal(isOpenPath(p), false, p);
 }
 
 // With REQUIRE_SESSION "true", the statistics preview's files open without a
@@ -262,6 +277,10 @@ async function site(path, { method = "GET", headers = {}, e = env() } = {}) {
   for (const p of ["/judges.json", "/data/manifest.json"]) {
     const res = await handleSite(new Request(`${SITE}${p}`, { headers: { Origin: SITE } }), strict, { log: () => {} });
     assert.equal(res.status, 200, `${p} is open`);
+  }
+  for (const p of ["/data/judge-facet.json", "/data/profile-metrics-litigants-000.json", "/data/attorney-practice-rankings/eviction.json"]) {
+    const res = await handleSite(new Request(`${SITE}${p}`, { headers: { Origin: SITE } }), strict, { log: () => {} });
+    assert.notEqual(res.status, 401, `${p} skips the session check`);
   }
   for (const p of ["/archive/cases/CGC24617294.json", "/data/litigants.json"]) {
     const res = await handleSite(new Request(`${SITE}${p}`, { headers: { Origin: SITE } }), strict, { log: () => {} });

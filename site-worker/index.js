@@ -39,12 +39,34 @@ export const GATE = {
   sessionHeader: "X-SFSC-Session",
   viewer: "https://sfsc.amyc.us",
 };
-// Open summary files: exact paths that skip the session check (they still
-// need an allowed caller and pass the flood guard): what the amyc.us home page
-// reads, and the two aggregate statistics files courtproj's statistics preview
-// reads through its proxy (no docket content). Only HOME_PATHS get CORS for
+// Open summary files skip the session check (they still need an allowed
+// caller and pass the flood guard): what the amyc.us home page reads, and the
+// aggregate statistics courtproj's statistics preview reads through its proxy
+// for its Statistics mode. Each was checked on October 3, 2026 to hold only
+// labels, counts, rates and rankings (attorney rankings carry five sample case
+// numbers each), no docket entries or filings. Only HOME_PATHS get CORS for
 // the home page.
-export const OPEN_PATHS = [...HOME_PATHS, "/judges.json", "/data/case-category-statistics.json"];
+export const OPEN_PATHS = [
+  ...HOME_PATHS,
+  "/judges.json",
+  "/data/case-category-statistics.json",
+  "/data/clerk-categories.json",
+  "/data/judge-facet.json",
+  "/data/location-facet.json",
+  "/data/status-facet.json",
+  "/data/outcome-facet.json",
+  "/data/profile-metrics-manifest.json",
+  "/data/attorney-practice-rankings.json",
+];
+// The shards the profile metrics manifest lists and the topic files the
+// attorney rankings list (detail_path), by exact file name shape only.
+export const OPEN_PATTERNS = [
+  /^\/data\/profile-metrics-(?:judicial_officers|attorneys|litigants)-\d{3}\.json$/,
+  /^\/data\/attorney-practice-rankings\/[a-z0-9_]{1,64}\.json$/,
+];
+export function isOpenPath(pathname) {
+  return OPEN_PATHS.includes(pathname) || OPEN_PATTERNS.some((re) => re.test(pathname));
+}
 // Documents count toward the limits in gate.js: each case's docket,
 // archive/cases/**/<CASE>.json, and each case's parties and counsel file,
 // data/case-representation/<PREFIX>/<CASE>.json, one key per case. Every
@@ -230,7 +252,7 @@ export async function handleSite(request, env, { counters, fetchImpl = fetch, no
 
   // The browser check and the document limits (gate.js).
   const cors = home ? { "Access-Control-Allow-Origin": home, Vary: "Origin" } : {};
-  const open = OPEN_PATHS.includes(url.pathname);
+  const open = isOpenPath(url.pathname);
   const docKey = open ? null : documentKey(url.pathname);
   const session = await readSession(request, env, address, now, cfg);
   if (!open && !hasSession(session) && env.REQUIRE_SESSION === "true") {
