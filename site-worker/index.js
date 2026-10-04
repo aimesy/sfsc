@@ -39,9 +39,12 @@ export const GATE = {
   sessionHeader: "X-SFSC-Session",
   viewer: "https://sfsc.amyc.us",
 };
-// Open summary files: the exact paths the amyc.us home page reads skip the
-// session check (they still need an allowed caller and pass the flood guard).
-export const OPEN_PATHS = HOME_PATHS;
+// Open summary files: exact paths that skip the session check (they still
+// need an allowed caller and pass the flood guard): what the amyc.us home page
+// reads, and the two aggregate statistics files courtproj's statistics preview
+// reads through its proxy (no docket content). Only HOME_PATHS get CORS for
+// the home page.
+export const OPEN_PATHS = [...HOME_PATHS, "/judges.json", "/data/case-category-statistics.json"];
 // Documents count toward the limits in gate.js: each case's docket,
 // archive/cases/**/<CASE>.json, and each case's parties and counsel file,
 // data/case-representation/<PREFIX>/<CASE>.json, one key per case. Every

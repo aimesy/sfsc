@@ -67,7 +67,8 @@ address, and on the first check a browser ID cookie for 400 days (the site
 Worker's are `sfsc_*`, the data Worker's `sfscdata_*`). With
 `REQUIRE_SESSION = "true"` a request without a session gets 401, except the
 open summary files each Worker lists in `OPEN_PATHS` (what the home page
-reads). Documents are each case's docket (`archive/cases/**/<CASE>.json`, one
+reads, plus `/judges.json` and `/data/case-category-statistics.json` on the
+site for courtproj's statistics preview). Documents are each case's docket (`archive/cases/**/<CASE>.json`, one
 per case number), each case's `data/case-representation/` file on the site,
 and on the data Worker each document's PDF and OCR text (one per SHA-256), any
 other release PDF and each bulk OCR text shard; everything else never counts.

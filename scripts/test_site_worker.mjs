@@ -250,7 +250,23 @@ async function site(path, { method = "GET", headers = {}, e = env() } = {}) {
   for (const index of ["/data/manifest.json", "/judges.json", "/data/litigants.json", "/archive/case-directory/manifest.json"]) {
     assert.equal(documentKey(index), null, `${index} is an index file`);
   }
-  assert.deepEqual(OPEN_PATHS, HOME_PATHS);
+  assert.deepEqual(OPEN_PATHS, [...HOME_PATHS, "/judges.json", "/data/case-category-statistics.json"]);
+  // Exact paths only: nothing under a prefix of an open file is open.
+  for (const p of ["/data/case-category-statistics.json.gz", "/judges.json/x", "/data/case-category-statistics"]) assert.equal(OPEN_PATHS.includes(p), false, p);
+}
+
+// With REQUIRE_SESSION "true", the statistics preview's files open without a
+// session; a docket and other data files still need one.
+{
+  const strict = env({ REQUIRE_SESSION: "true", SESSION_KEY: "k", TURNSTILE_SECRET_KEY: "t" });
+  for (const p of ["/judges.json", "/data/manifest.json"]) {
+    const res = await handleSite(new Request(`${SITE}${p}`, { headers: { Origin: SITE } }), strict, { log: () => {} });
+    assert.equal(res.status, 200, `${p} is open`);
+  }
+  for (const p of ["/archive/cases/CGC24617294.json", "/data/litigants.json"]) {
+    const res = await handleSite(new Request(`${SITE}${p}`, { headers: { Origin: SITE } }), strict, { log: () => {} });
+    assert.equal(res.status, 401, `${p} needs a session`);
+  }
 }
 
 // A docket the build does not hold is a 404 and never counts.
