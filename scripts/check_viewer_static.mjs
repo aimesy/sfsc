@@ -1689,7 +1689,7 @@ assert.match(pagesWorkflow, /node scripts\/test_build_attorney_judgment_profiles
     'the data Worker job must test, then deploy with its token in a secrets file');
   assert.match(pagesWorkflow, /^  build:\n    needs: data-worker\n/m,
     'the site deploy must wait for the data Worker');
-  assert.match(pagesWorkflow, /node scripts\/prepare_worker_assets\.mjs _site[\s\S]*?working-directory: site-worker\n[\s\S]*?npx --yes wrangler@4 deploy\n[\s\S]*?Check the live site/,
+  assert.match(pagesWorkflow, /node scripts\/prepare_worker_assets\.mjs _site[\s\S]*?working-directory: site-worker\n[\s\S]*?npx --yes wrangler@4 deploy(?: --secrets-file "\$secrets")?\n[\s\S]*?Check the live site/,
     'the site Worker must deploy the prepared slim site and then be checked');
   assert.doesNotMatch(pagesWorkflow, /upload-pages-artifact|deploy-pages/,
     'GitHub Pages cannot serve this private repository');

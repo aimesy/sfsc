@@ -5,7 +5,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { gzipSync, gunzipSync } from "node:zlib";
-import { handleSite, isGated, GATED_PATHS, HOME_PATHS } from "../site-worker/index.js";
+import { handleSite, isGated, GATED_PATHS, HOME_PATHS, documentKey, OPEN_PATHS } from "../site-worker/index.js";
+import { checkGate } from "../worker/gate.contract.mjs";
 
 const SITE = "https://sfsc.amyc.us";
 const HOME = "https://amyc.us";
@@ -51,7 +52,7 @@ function env(extra = {}) {
 }
 
 async function site(path, { method = "GET", headers = {}, e = env() } = {}) {
-  const res = await handleSite(new Request(`${SITE}${path}`, { method, headers }), e);
+  const res = await handleSite(new Request(`${SITE}${path}`, { method, headers }), e, { log: () => {} });
   return { res, e };
 }
 
@@ -224,7 +225,8 @@ async function site(path, { method = "GET", headers = {}, e = env() } = {}) {
   const toml = readFileSync(new URL("../site-worker/wrangler.toml", import.meta.url), "utf8");
   const rwf = /^run_worker_first = (\[.*\])$/m.exec(toml)?.[1];
   assert.ok(rwf, "run_worker_first must be one array on one line");
-  assert.deepEqual(JSON.parse(rwf), [...GATED_PATHS, "/LIVE.md"]);
+  assert.deepEqual(JSON.parse(rwf), [...GATED_PATHS, "/LIVE.md", "/session"]);
+  assert.match(toml, /^main = "worker\.js"$/m, "worker.js adds the DailyQuota class to index.js");
   for (const p of HOME_PATHS) assert.ok(isGated(p) || JSON.parse(rwf).includes(p), `${p} must run the Worker`);
   for (const p of GATED_PATHS) assert.equal(isGated(p.replace("*", "x.json")), true, p);
   assert.match(toml, /^directory = "\.\.\/_site"$/m);
@@ -238,6 +240,50 @@ async function site(path, { method = "GET", headers = {}, e = env() } = {}) {
   const dataToml = readFileSync(new URL("../worker/wrangler.toml", import.meta.url), "utf8");
   const ns = (src) => /namespace_id = "(\d+)"/.exec(src)?.[1];
   assert.notEqual(ns(toml), ns(dataToml), "the two Workers need separate rate limit namespaces");
+}
+
+// Documents: each case's docket and its parties and counsel file, one key per
+// case; everything else is an index file.
+{
+  assert.equal(documentKey("/archive/cases/CGC/24/CGC24617294.json"), "case:CGC24617294");
+  assert.equal(documentKey("/data/case-representation/CGC/CGC24617294.json"), "case:CGC24617294");
+  for (const index of ["/data/manifest.json", "/judges.json", "/data/litigants.json", "/archive/case-directory/manifest.json"]) {
+    assert.equal(documentKey(index), null, `${index} is an index file`);
+  }
+  assert.deepEqual(OPEN_PATHS, HOME_PATHS);
+}
+
+// A docket the build does not hold is a 404 and never counts.
+{
+  const lines = [];
+  const counters = { browser: () => { throw new Error("must not count"); }, address: () => { throw new Error("must not count"); } };
+  const res = await handleSite(new Request(`${SITE}/archive/cases/CGC24617294.json`, { headers: { Origin: SITE } }), env(), { counters, log: (l) => lines.push(l) });
+  assert.equal(res.status, 404);
+}
+
+// The browser check and the document limits (site-worker/gate.js), through
+// this Worker, with every data path present as an asset.
+{
+  const everything = {
+    seen: [],
+    async fetch(request) {
+      const req = request instanceof Request ? request : new Request(request);
+      return new Response(req.method === "HEAD" ? null : "{}", { headers: { "Content-Type": "application/json" } });
+    },
+  };
+  await checkGate({
+    handle: (path, { method = "GET", headers = {}, body, env: e, counters, fetchImpl, now, log = () => {} }) =>
+      handleSite(new Request(`${SITE}${path}`, { method, headers, body }), e, { counters, fetchImpl, now, log }),
+    env: (extra = {}) => env({ ASSETS: everything, SESSION_KEY: "test-session-key", TURNSTILE_SECRET_KEY: "test-turnstile-secret", ...extra }),
+    site: SITE,
+    document: (i) => `/data/case-representation/CGC/CGC24${String(i).padStart(6, "0")}.json`,
+    slices: false,
+    index: "/data/litigants.json",
+    open: "/data/manifest.json",
+    cookiePrefix: "sfsc",
+    sessionHeader: "X-SFSC-Session",
+    cors: false,
+  });
 }
 
 console.log("site worker tests passed");

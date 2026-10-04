@@ -51,9 +51,43 @@ directly from `sfsc-data.amyc.us` without probing a local copy. Judgment evidenc
 shards are also omitted and requested through the data Worker. Every data path
 (`/data/*`, `/archive/*`, `/judges.json`) runs the Worker first: it
 answers only the site itself (by `Origin`, by `Sec-Fetch-Site: same-origin`,
-or by `Referer`), limits each IP address to 600 requests a minute, and marks
-every answer `X-Robots-Tag: noindex`. The amyc.us home page may also read
-`/data/manifest.json`, `/data/case-table-stats.json` and `/LIVE.md` with CORS.
+or by `Referer`), limits each address (an IPv4 address, or an IPv6 /64) to 600
+requests a minute, and marks every answer `X-Robots-Tag: noindex`. The amyc.us
+home page may also read `/data/manifest.json`, `/data/case-table-stats.json`
+and `/LIVE.md` with CORS.
+
+Both Workers apply the browser check and the document limits in `gate.js`
+(`site-worker/gate.js` and `worker/gate.js`, the file every amyc.us data
+Worker carries; canonical copy in aimesy/mfa). The viewer passes Cloudflare
+Turnstile once for each Worker, invisibly unless Cloudflare wants a click
+(`assets/js/data-session.js`, installed before the viewer's modules so every
+data request carries a session), and posts the token to that Worker's
+`/session`. Each answers with a session cookie for 12 hours, bound to the
+address, and on the first check a browser ID cookie for 400 days (the site
+Worker's are `sfsc_*`, the data Worker's `sfscdata_*`). With
+`REQUIRE_SESSION = "true"` a request without a session gets 401, except the
+open summary files each Worker lists in `OPEN_PATHS` (what the home page
+reads). Documents are each case's docket (`archive/cases/**/<CASE>.json`, one
+per case number), each case's `data/case-representation/` file on the site,
+and on the data Worker each document's PDF and OCR text (one per SHA-256), any
+other release PDF and each bulk OCR text shard; everything else never counts.
+A document counts once a UTC day however often it is reopened. Each check
+allows 100 distinct documents, then a visible check gives the next 100; a
+browser may open 500 a UTC day and 1,000 in any 7 days, an address 2,000 a
+day. Past those the Workers answer 429 "File limit exceeded. For bulk access,
+please email db@amyc.us." More than 50 in a minute ends the session and asks
+for a visible check after 10 minutes. A trusted key (`TRUSTED_KEY_HASHES`,
+made with `scripts/new-trusted-key.mjs` in aimesy/mfa) lifts the document
+limits for 30 days. Every number is a variable in each `wrangler.toml`, and a
+`DailyQuota` Durable Object in each Worker keeps the counts; if it cannot be
+reached, requests go through.
+
+Because each docket counts, the viewer never reads case files for rows: the
+Tentatives table's order packet button looks its case up only when clicked;
+a docket text search runs only when the indexed filters leave 15 cases or
+fewer and reads OCR for at most 10 documents; a profile's figures and filings
+rollups cover its first 15 cases and 10 OCR texts; and a judge's department
+filter uses the department index (`data/location-cases.json`).
 
 The `criminal-statute-originals-2026-06-22` release is absent from GitHub as of
 October 3, 2026. Its PDF control is hidden; the citation and source metadata
@@ -117,6 +151,11 @@ Secrets, in this repository's Actions secrets:
 - `CLOUDFLARE_API_KEY`: a Cloudflare API token from the "Edit Cloudflare
   Workers" template, limited to the account and the `amyc.us` zone. The
   workflow hands it to Wrangler as `CLOUDFLARE_API_TOKEN` for both Workers.
+- `TURNSTILE_SECRET_KEY`: the secret key of the Turnstile widget the five
+  amyc.us viewers share; its site key is in `assets/js/data-session.js`. The
+  workflow stores it as a secret of both Workers, with a new random
+  `SESSION_KEY` on each deploy of each. Without it the Workers still deploy,
+  but `/session` answers 503.
 - `SFSC_DATA_REPOSITORY`, `SFSC_DATA_TOKEN` and
   `SFSC_RELEASE_REPOSITORY_ALIASES` still feed the slim site build.
 

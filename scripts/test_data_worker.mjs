@@ -4,7 +4,8 @@
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { handleGateway, handleRelease, route, RELEASE_REPOS, REPO, BRANCH, HOME_PATHS } from "../worker/release.js";
+import { handleGateway, handleRelease, route, RELEASE_REPOS, REPO, BRANCH, HOME_PATHS, documentKey, OPEN_PATHS } from "../worker/release.js";
+import { checkGate } from "../worker/gate.contract.mjs";
 
 const SHA = "0123456789abcdef0123456789abcdef01234567";
 const SITE = "https://sfsc.amyc.us";
@@ -28,7 +29,7 @@ async function gateway(path, { method = "GET", headers = {}, e = env(), reply } 
     sent.push(req);
     return reply ? reply(req) : new Response("body", { headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=60" } });
   };
-  const res = await handleGateway(new Request(`${BASE}${path}`, { method, headers }), e, release);
+  const res = await handleGateway(new Request(`${BASE}${path}`, { method, headers }), e, { release, log: () => {} });
   return { res, sent };
 }
 
@@ -85,7 +86,7 @@ assert.deepEqual(RELEASE_REPOS, ["aimesy/sfsc-data", "aimesy/sfsc"]);
   assert.equal(sent.length, 1);
   assert.equal(res.headers.get("Access-Control-Allow-Origin"), SITE);
   assert.match(res.headers.get("Vary"), /Origin/);
-  assert.equal(res.headers.get("Access-Control-Expose-Headers"), "Content-Range, Content-Length, Accept-Ranges");
+  assert.equal(res.headers.get("Access-Control-Expose-Headers"), "Content-Range, Content-Length, Accept-Ranges, Retry-After, X-Check, X-Limit, X-SFSC-Data-Session, X-Trusted-Key");
   assert.equal(res.headers.get("X-Robots-Tag"), "noindex");
   assert.equal(await res.text(), "body");
 
@@ -430,5 +431,39 @@ const TAGGED = `/aimesy/sfsc/releases/download/docs-2026-08-08/${NAME}`;
   assert.match(toml, /\[exports\.Release\.cache\]\s+enabled = true/);
   assert.match(toml, /period = 60/, "RETRY_AFTER_SECONDS assumes a 60 second period");
 }
+
+// Documents: dockets (by case number), each document's PDF and OCR text (by
+// its SHA-256), other release PDFs and bulk OCR text shards; everything else
+// is an index file.
+{
+  const sha = "a".repeat(64);
+  assert.equal(documentKey(route("/master/archive/cases/CGC/24/CGC24617294.json")), "case:CGC24617294");
+  assert.equal(documentKey(route("/master/archive/cases/CGC24617294.json")), "case:CGC24617294", "shard and flat paths are one docket");
+  assert.equal(documentKey(route(`/aimesy/sfsc/releases/download/docs-2026-08-08/${sha}.pdf`)), `doc:${sha}`);
+  assert.equal(documentKey(route(`/master/data/ocr/${sha}.json`)), `doc:${sha}`, "a document's OCR text is the same document");
+  assert.equal(documentKey(route(`/master/data/ocr-curated/${sha}.json`)), `doc:${sha}`);
+  for (const index of ["/master/archive/case-directory/manifest.json", "/master/data/manifest.json", "/master/archive/ocr-index.json", "/ref", "/master/LIVE.md"]) {
+    assert.equal(documentKey(route(index)), null, `${index} is an index file`);
+  }
+  assert.deepEqual(route("/master/LIVE.md"), { kind: "file", ref: "master", path: "LIVE.md" });
+  assert.deepEqual(OPEN_PATHS, ["/master/archive/case-directory/manifest.json", "/master/LIVE.md"]);
+}
+
+// The browser check and the document limits (worker/gate.js), through this gateway.
+await checkGate({
+  handle: (path, { method = "GET", headers = {}, body, env: e, counters, fetchImpl, now, log = () => {} }) =>
+    handleGateway(new Request(`${BASE}${path}`, { method, headers, body }), e, {
+      release: async () => new Response("{}", { headers: { "Content-Type": "application/json" } }),
+      counters, fetchImpl, now, log,
+    }),
+  env: (extra = {}) => env({ SESSION_KEY: "test-session-key", TURNSTILE_SECRET_KEY: "test-turnstile-secret", ...extra }),
+  site: SITE,
+  document: (i) => `/master/archive/cases/CGC/24/CGC24${String(i).padStart(6, "0")}.json`,
+  slices: false,
+  index: "/master/archive/cases-index.ndjson",
+  open: "/master/archive/case-directory/manifest.json",
+  cookiePrefix: "sfscdata",
+  sessionHeader: "X-SFSC-Data-Session",
+});
 
 console.log("data worker tests passed");

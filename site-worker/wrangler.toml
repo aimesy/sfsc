@@ -4,7 +4,9 @@
 # scripts/prepare_worker_assets.mjs.
 
 name = "sfsc"
-main = "index.js"
+# worker.js re-exports index.js (the handler, which the tests run under Node)
+# and adds the DailyQuota Durable Object.
+main = "worker.js"
 account_id = "06e69f381ac9e7c54620cb6fa5dc34d6"
 compatibility_date = "2026-10-01"
 
@@ -18,9 +20,15 @@ routes = [{ pattern = "sfsc.amyc.us", custom_domain = true }]
 [assets]
 directory = "../_site"
 binding = "ASSETS"
-# GATED_PATHS in index.js, then LIVE.md (CORS for the home page);
-# scripts/test_site_worker.mjs checks.
-run_worker_first = ["/data/*", "/archive/*", "/judges.json", "/LIVE.md"]
+# GATED_PATHS in index.js, then LIVE.md (CORS for the home page) and
+# /session (the Turnstile check); scripts/test_site_worker.mjs checks.
+run_worker_first = ["/data/*", "/archive/*", "/judges.json", "/LIVE.md", "/session"]
+
+# Workers Logs (free plan: 200,000 events a day, kept 3 days). The Worker
+# logs each data request's session state and limit outcome, never an address.
+[observability]
+enabled = true
+head_sampling_rate = 1
 
 [vars]
 # The site itself, matched against Origin, or else the Worker's own origin
@@ -29,8 +37,50 @@ run_worker_first = ["/data/*", "/archive/*", "/judges.json", "/LIVE.md"]
 ALLOWED_ORIGINS = "https://sfsc.amyc.us"
 # The amyc.us home page, allowed with CORS on HOME_PATHS in index.js only.
 HOME_ORIGINS = "https://amyc.us"
+# "true" refuses data requests that carry no session from the Turnstile check;
+# anything else serves them and only reports the state in X-SFSC-Session.
+REQUIRE_SESSION = "false"
+# The browser check and document limits (worker/gate.js, the same file in
+# every data Worker; TURNSTILE-SPEC.md). Every number is here; gate.js has
+# the same values as defaults. A "document" is what release.js documentKey()
+# names; index files never count. Counts key on the browser ID cookie, the
+# address only backs them up.
+# Sessions and the browser ID cookie, in seconds.
+SESSION_SECONDS = "43200"
+TRUSTED_SESSION_SECONDS = "2592000"
+BROWSER_ID_SECONDS = "34560000"
+# Distinct documents each passed check allows; then a visible check gives
+# the next batch.
+DOCUMENTS_PER_CHECK = "100"
+# Distinct documents per browser per UTC day, and in any WEEKLY_DAYS UTC days.
+DAILY_DOCUMENT_LIMIT = "500"
+WEEKLY_DOCUMENT_LIMIT = "1000"
+WEEKLY_DAYS = "7"
+# Distinct documents per address per UTC day, whatever the browser.
+ADDRESS_DAILY_DOCUMENT_LIMIT = "2000"
+# More than RECHECK_DOCUMENTS_PER_MINUTE distinct documents within
+# RECHECK_WINDOW_SECONDS ends the session; the browser may start a new one,
+# with a visible check, after RECHECK_PAUSE_SECONDS.
+RECHECK_DOCUMENTS_PER_MINUTE = "50"
+RECHECK_WINDOW_SECONDS = "60"
+RECHECK_PAUSE_SECONDS = "600"
+# More new sessions than this from one address in a clock hour get 429 on
+# /session for the rest of the hour; VISIBLE_CHECK_AFTER_TRIPS too fast trips
+# from one address within TRIP_WINDOW_SECONDS make its checks visible.
+MAX_SESSIONS_PER_ADDRESS_PER_HOUR = "30"
+VISIBLE_CHECK_AFTER_TRIPS = "3"
+TRIP_WINDOW_SECONDS = "86400"
+# An idle counter deletes itself after this many seconds.
+BROWSER_RECORD_SECONDS = "691200"
+ADDRESS_RECORD_SECONDS = "172800"
+# Trusted keys: SHA-256 (hex) of each key, each followed by a short label (an
+# initial, never a name or an email), separated by spaces. The same list is
+# in all five data Workers. Make a key with scripts/new-trusted-key in
+# aimesy/mfa; revoke one by deleting its hash and redeploying.
+TRUSTED_KEY_HASHES = ""
 
-# Requests per IP address per period. period must be 10 or 60; if it changes,
+# Requests per address (an IPv4 address or an IPv6 /64) per period, a flood
+# guard for every request. period must be 10 or 60; if it changes,
 # change RETRY_AFTER_SECONDS in index.js to match. namespace_id must be unique
 # in the Cloudflare account (mfa-data uses 1001, kcsc-data 5272, sfsc-data 7372).
 [[ratelimits]]
@@ -40,3 +90,19 @@ namespace_id = "7373"
   [ratelimits.simple]
   limit = 600
   period = 60
+
+# The document counters (gate.js): one Durable Object for each browser ID
+# and one for each address.
+[[durable_objects.bindings]]
+name = "DAILY_QUOTA"
+class_name = "DailyQuota"
+
+[exports.DailyQuota]
+type = "durable-object"
+storage = "sqlite"
+
+# Secrets, set by the build job and never written here: TURNSTILE_SECRET_KEY
+# (from the TURNSTILE_SECRET_KEY Actions secret) and SESSION_KEY (random on
+# each deploy, which ends existing sessions; the viewer quietly starts a new
+# one). The browser ID cookie must outlive deploys, so gate.js signs it with a
+# key derived from TURNSTILE_SECRET_KEY (or a BROWSER_KEY secret, if one is set).

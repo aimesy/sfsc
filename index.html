@@ -5373,6 +5373,7 @@
   <link rel="stylesheet" href="https://aimesy.github.io/themes/src/bug-report.css">
   <link rel="stylesheet" href="https://aimesy.github.io/themes/src/font-system.css">
   <script src="https://aimesy.github.io/themes/src/font-system.js" defer></script>
+  <!-- Cloudflare Web Analytics --><script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "993c5a726496451e93b63b836dd201be"}'></script><!-- End Cloudflare Web Analytics -->
 </head>
 <body>
 
@@ -6027,6 +6028,38 @@
   window.__sfscModePickerPreboot = { enterMode, csIsArchiveHash, csIsStatisticsHash, csClearArchiveHash };
   setupPrebootModePicker();
 })();
+</script>
+
+<script type="module">
+// The browser check for the two Workers behind this page (TURNSTILE-SPEC.md):
+// the site Worker for same origin data paths and sfsc-data.amyc.us for
+// dockets, documents and the data repository. Each keeps its own session;
+// every fetch() to their data goes through assets/js/data-session.js, which
+// passes Turnstile first, sends the cookie, starts a new session once after a
+// 401, and throws the Worker's own message for a refusal. This module runs
+// before the viewer's modules below.
+import { createDataSession, installFetchGuard } from './assets/js/data-session.js?v=20261003-browser-check';
+const SITE_DATA_PATH = /^\/(?:data|archive)\/|^\/judges\.json$/;
+const checking = (on) => {
+  const sync = document.getElementById('cs-sync');
+  if (!sync) return;
+  if (on) {
+    if (sync.textContent !== 'Checking browser') sync.dataset.beforeCheck = sync.textContent;
+    sync.textContent = 'Checking browser';
+  } else if (sync.textContent === 'Checking browser') {
+    sync.textContent = sync.dataset.beforeCheck || '';
+  }
+};
+const dataSession = createDataSession({ root: 'https://sfsc-data.amyc.us/', onCheck: checking });
+const siteSession = createDataSession({
+  root: `${location.origin}/`,
+  match: (url) => SITE_DATA_PATH.test(new URL(url).pathname),
+  onCheck: checking,
+});
+installFetchGuard([dataSession, siteSession]);
+// Docket snapshots and PDFs opened in a new tab are checked first, so a
+// reader who owes a check sees it here rather than a plain text refusal.
+dataSession.guardLinks();
 </script>
 
 <script type="module">
@@ -9146,9 +9179,28 @@ function scalesIconSvg() {
     + `</svg>`;
 }
 
+// The packet is found from the case's docket, which counts as a document for
+// the reader (TURNSTILE-SPEC.md rule 3), so a row never loads it on render:
+// the button looks the case up only when clicked.
 function orderArchiveButtonHtml(r, idx) {
   const key = rowKey(r, idx);
-  return `<button type="button" class="order-archive-btn" data-order-archive-btn data-order-key="${esc(key)}" aria-disabled="true" aria-label="Ruling not archived" title="ruling not archived">${scalesIconSvg()}</button>`;
+  return `<button type="button" class="order-archive-btn" data-order-archive-btn data-order-key="${esc(key)}" aria-disabled="false" aria-label="Find order packet" title="find order packet in the archived docket">${scalesIconSvg()}</button>`;
+}
+
+function applyOrderArchiveState(btn, result) {
+  if (!result || result.status === 'not_loaded') return;
+  const available = !!result.available;
+  btn.classList.toggle('is-available', available);
+  btn.setAttribute('aria-disabled', available ? 'false' : 'true');
+  const title = available
+    ? `Open likely order packet${result.summary ? `: ${result.summary}` : ''}`
+    : 'Ruling not archived';
+  btn.title = title;
+  if (result.reason) btn.dataset.orderReason = result.reason;
+  else delete btn.dataset.orderReason;
+  if (result.packetId) btn.dataset.orderPacketId = result.packetId;
+  else delete btn.dataset.orderPacketId;
+  btn.setAttribute('aria-label', available ? title : 'Ruling not archived');
 }
 
 function requestTentativeOrderArchive(kind, row, idx) {
@@ -9189,44 +9241,29 @@ function hydrateOrderArchiveButtons(data) {
     const idx = +tr.dataset.idx;
     const row = data[idx];
     if (!row) return;
-    const key = rowKey(row, idx);
+    // A case looked up earlier in this visit keeps its answer.
+    const known = tentativeOrderArchiveCache.get(rowKey(row, idx));
+    if (known) applyOrderArchiveState(btn, known);
     if (btn.dataset.orderOpenReady !== 'true') {
       btn.dataset.orderOpenReady = 'true';
       btn.addEventListener('click', (event) => {
         event.preventDefault();
         event.stopPropagation();
         if (btn.getAttribute('aria-disabled') === 'true') return;
-        openTentativeOrderArchive(row, idx);
+        openTentativeOrderArchive(row, idx).then((result) => {
+          if (btn.isConnected) applyOrderArchiveState(btn, result);
+        });
       });
     }
-    lookupTentativeOrderArchive(row, idx).then((result) => {
-      if (!btn.isConnected || btn.dataset.orderKey !== key) return;
-      if (result?.status === 'not_loaded') {
-        const retries = Number(btn.dataset.lookupRetries || '0');
-        if (retries < 8) {
-          btn.dataset.lookupRetries = String(retries + 1);
-          window.setTimeout(() => hydrateOrderArchiveButtons(data), 250 * (retries + 1));
-        }
-        return;
-      }
-      const available = !!(result && result.available);
-      btn.classList.toggle('is-available', available);
-      btn.setAttribute('aria-disabled', available ? 'false' : 'true');
-      const title = available
-        ? `Open likely order packet${result.summary ? `: ${result.summary}` : ''}`
-        : 'Ruling not archived';
-      btn.title = title;
-      if (result?.reason) btn.dataset.orderReason = result.reason;
-      else delete btn.dataset.orderReason;
-      if (result?.packetId) btn.dataset.orderPacketId = result.packetId;
-      else delete btn.dataset.orderPacketId;
-      btn.setAttribute('aria-label', available ? title : 'Ruling not archived');
-    });
   });
 }
 
+// Opens the likely order packet for one ruling, loading only that case.
 function openTentativeOrderArchive(row, idx) {
-  return requestTentativeOrderArchive('open', row, idx);
+  return requestTentativeOrderArchive('open', row, idx).then((result) => {
+    if (result && result.status !== 'not_loaded') tentativeOrderArchiveCache.set(rowKey(row, idx), result);
+    return result;
+  });
 }
 
 function markSelectedTableRow() {
@@ -15140,7 +15177,11 @@ import {
   const ocrSidecarCache = new Map(); // sha256 -> sidecar JSON, Error, or in-flight Promise
   let profileDocsRenderSeq = 0;
   const PROFILE_CASE_AUTO_LOAD_LIMIT = 50;
-  const PROFILE_DOC_OCR_SCAN_LIMIT = 160;
+  // The figures and filings rollups read each case's docket, a document for
+  // the reader's file limits (TURNSTILE-SPEC.md), so they cover only the
+  // first cases of a profile and a few OCR texts.
+  const PROFILE_DOCKET_ROLLUP_LIMIT = 15;
+  const PROFILE_DOC_OCR_SCAN_LIMIT = 10;
   const PROFILE_DOC_OCR_CONCURRENCY = 4;
   const CASE_VIEW_MODE_LS_KEY = 'sfsc.caseViewMode'; // legacy whole-overview setting
   const CASE_COMPONENT_MODE_PREFIX = 'sfsc.caseComponentMode.';
@@ -15186,6 +15227,11 @@ import {
   const CASE_SEARCH_RESULT_LIMIT = 300;
   const CASE_SEARCH_CONCURRENCY = 6;
   const CASE_FULL_RECORD_CANDIDATE_LIMIT = 5000;
+  // Each case a docket text search opens is a document for the reader's file
+  // limits (100 a check, 50 a minute; TURNSTILE-SPEC.md), so a scan reads at
+  // most this many dockets and this many OCR texts.
+  const CASE_DOCKET_SCAN_LIMIT = 15;
+  const CASE_SCAN_OCR_LIMIT = 10;
   const ENTITY_FACET_MATCH_LIMIT = 2000;
   const CASE_COMPACT_SEARCH_FIELDS = new Set(['case_number', 'title', 'decreed_name']);
   const ENTITY_DIRECTORY_RESULT_LIMIT = CASE_SEARCH_RESULT_LIMIT;
@@ -16637,7 +16683,9 @@ import {
           return rec;
         } catch (e) {
           lastError = e instanceof Error ? e : new Error(String(e));
-          if (ctrl.signal.aborted) throw lastError;
+          // A refusal from the data Worker (a file limit, a failed check) is
+          // its answer for this docket, not a missing file: show it as sent.
+          if (ctrl.signal.aborted || lastError.name === 'DataRefusal') throw lastError;
         }
       }
       const directoryFallback = await directoryRestrictedFallbackRecord(safe);
@@ -16648,7 +16696,8 @@ import {
       throw lastError || new Error('case JSON unavailable');
     } catch (e) {
       const err = e instanceof Error ? e : new Error(String(e));
-      caseCache.set(safe, err);
+      // A refusal or a timeout can pass on the next try (after the check).
+      if (err.name !== 'DataRefusal' && !ctrl.signal.aborted) caseCache.set(safe, err);
       throw err;
     } finally {
       clearTimeout(timer);
@@ -17436,6 +17485,10 @@ import {
     if (!docs.length) return '';
     const chunks = [];
     for (const d of docs) {
+      if (stats.ocrSidecars + stats.ocrErrors >= CASE_SCAN_OCR_LIMIT) {
+        stats.ocrCapped = true;
+        break;
+      }
       try {
         const sidecar = await fetchOcrSidecar(d.sha256);
         stats.ocrSidecars += 1;
@@ -27625,7 +27678,7 @@ import {
     const container = bodyEl.querySelector('[data-profile-figures]');
     if (!container) return;
     try {
-      const records = await loadProfileCaseRecords(kind, profile, { limit: PROFILE_CASE_AUTO_LOAD_LIMIT });
+      const records = await loadProfileCaseRecords(kind, profile, { limit: PROFILE_DOCKET_ROLLUP_LIMIT });
       if (!profileStillOpen(kind, profile, seq)) return;
       container.innerHTML = renderProfileFigures(kind, profile, records);
     } catch (e) {
@@ -28345,19 +28398,6 @@ import {
     return false;
   }
 
-  function appendProfileDocumentLoadAll(container, kind, profile, seq, total, loaded) {
-    const remaining = Math.max(0, Number(total || 0) - Number(loaded || 0));
-    if (!remaining) return;
-    const wrap = document.createElement('div');
-    wrap.className = 'cs-section-note';
-    wrap.innerHTML = `<button type="button" class="cs-profile-lazy-more" data-profile-docs-load-all>Load full document rollup (${esc(remaining.toLocaleString())} more case${remaining === 1 ? '' : 's'})</button>`;
-    const btn = wrap.querySelector('[data-profile-docs-load-all]');
-    btn?.addEventListener('click', () => {
-      if (profileStillOpen(kind, profile, seq)) hydrateProfileDocuments(kind, profile, seq, { all: true, requested: true });
-    });
-    container.appendChild(wrap);
-  }
-
   async function hydrateProfileDocuments(kind, profile, seq, opts = {}) {
     if (opts.requested !== true) return;
     const container = bodyEl.querySelector('[data-profile-docs]');
@@ -28366,8 +28406,8 @@ import {
     const fullLoad = opts.all === true;
     container.innerHTML = fullLoad
       ? '<div class="cs-section-note">Loading full archived case record rollup...</div>'
-      : `<div class="cs-section-note">Loading first ${esc(String(Math.min(PROFILE_CASE_AUTO_LOAD_LIMIT, totalCases)))} archived case record${Math.min(PROFILE_CASE_AUTO_LOAD_LIMIT, totalCases) === 1 ? '' : 's'} for document rollup...</div>`;
-    const records = await loadProfileCaseRecords(kind, profile, fullLoad ? { all: true } : { limit: PROFILE_CASE_AUTO_LOAD_LIMIT });
+      : `<div class="cs-section-note">Loading first ${esc(String(Math.min(PROFILE_DOCKET_ROLLUP_LIMIT, totalCases)))} archived case record${Math.min(PROFILE_DOCKET_ROLLUP_LIMIT, totalCases) === 1 ? '' : 's'} for document rollup...</div>`;
+    const records = await loadProfileCaseRecords(kind, profile, fullLoad ? { all: true } : { limit: PROFILE_DOCKET_ROLLUP_LIMIT });
     if (!profileStillOpen(kind, profile, seq)) return;
     const state = profileDocumentRowsState(kind, profile, records);
     const loadedPrefix = fullLoad || records.length >= totalCases
@@ -28378,7 +28418,6 @@ import {
       ? ` Hydrating OCR signals for ${state.ocrCandidates.length}${state.ocrLimited ? '+' : ''} candidate document${state.ocrCandidates.length === 1 ? '' : 's'} in the open profile.`
       : ' No OCR candidates with archived bytes for this profile.';
     renderProfileDocumentRollup(container, state, baseNote + ocrNote);
-    appendProfileDocumentLoadAll(container, kind, profile, seq, totalCases, records.length);
     if (!state.ocrCandidates.length) return;
 
     const queue = state.ocrCandidates.slice();
@@ -28398,7 +28437,6 @@ import {
     if (!profileStillOpen(kind, profile, seq)) return;
     const finalNote = `${state.rows.length} actor-linked filing/document row${state.rows.length === 1 ? '' : 's'}. OCR scanned ${state.ocrScanned} sidecar${state.ocrScanned === 1 ? '' : 's'}${state.ocrErrors ? `; ${state.ocrErrors} unavailable` : ''}${state.ocrLimited ? '; scan capped for responsiveness' : ''}.`;
     renderProfileDocumentRollup(container, state, finalNote);
-    appendProfileDocumentLoadAll(container, kind, profile, seq, totalCases, records.length);
   }
 
   function profileDocumentSection() {
@@ -29111,16 +29149,22 @@ import {
     return renderProfileAssociatedCases('judge', judge, 'judge-cases');
   }
 
+  // The cases heard in one department, from the department/courtroom index
+  // (FACET_FIELDS.location, data/location-cases.json). Reading every case
+  // record on the profile would count each docket toward the reader's file
+  // limits (TURNSTILE-SPEC.md). applyJudgeCaseFilter keeps only this judge's
+  // cases, so the filter shows the judge's cases heard in that department.
   async function judgeCaseNumbersForDepartment(judge, dept) {
-    const target = profileDepartmentFilterKey(dept);
+    const target = normalizeLocation(dept);
     if (!target) return null;
-    const records = await loadProfileCaseRecords('judge', judge, { all: true });
+    await loadFacetCases('location');
+    const st = facetSt('location');
+    if (st.casesError) throw new Error(st.casesError);
+    const keys = Object.keys(st.cases || {});
+    const exact = keys.filter((key) => key === target);
+    const matching = exact.length ? exact : keys.filter((key) => key.includes(target) || target.includes(key));
     const hits = new Set();
-    records.forEach((rec) => {
-      const matched = profileJudgeCalendarRows(rec, judge)
-        .some((row) => profileDepartmentFilterKey(profileDepartmentLabel(row)) === target);
-      if (matched && rec.case_number) hits.add(String(rec.case_number).toUpperCase());
-    });
+    for (const key of matching) for (const cn of facetCaseList('location', key)) hits.add(String(cn).trim().toUpperCase());
     return hits;
   }
 
@@ -29155,7 +29199,7 @@ import {
         }
         try {
           const note = root.querySelector('[data-profile-lazy-note="judge-cases"]');
-          if (note) note.textContent = `Loading all associated case records for ${dept}...`;
+          if (note) note.textContent = `Loading department index for ${dept}...`;
           applyJudgeCaseFilter(tables.caseTable, await judgeCaseNumbersForDepartment(judge, dept), dept);
         } catch (e) {
           const note = root.querySelector('[data-profile-lazy-note="judge-cases"]');
@@ -30087,6 +30131,7 @@ import {
     const summary = `${matches.length}${capped ? '+' : ''} case${matches.length === 1 ? '' : 's'} matching ${labelParts.join(join === 'or' ? ' OR ' : ' AND ')}. `
       + `Scanned ${stats.fullRecords.toLocaleString()} full record${stats.fullRecords === 1 ? '' : 's'}`
       + (stats.ocrSidecars || stats.ocrErrors ? ` and ${stats.ocrSidecars.toLocaleString()} OCR sidecar${stats.ocrSidecars === 1 ? '' : 's'}${stats.ocrErrors ? ` (${stats.ocrErrors.toLocaleString()} unavailable)` : ''}` : '')
+      + (stats.ocrCapped ? `; OCR read for the first ${CASE_SCAN_OCR_LIMIT} documents only` : '')
       + '.';
     renderCaseResults(matches, summary);
   }
@@ -30335,6 +30380,10 @@ import {
     }
     if (capped || rows.length > CASE_FULL_RECORD_CANDIDATE_LIMIT) {
       renderCaseResults([], `The indexed filters still match more than ${CASE_FULL_RECORD_CANDIDATE_LIMIT.toLocaleString()} cases. Add another case number, case title, filing year, or facet before scanning full records.`);
+      return;
+    }
+    if (rows.length > CASE_DOCKET_SCAN_LIMIT) {
+      renderCaseResults([], `The indexed filters match ${rows.length.toLocaleString()} cases. Searching docket text reads each case's docket, which counts toward your file limit, so narrow the search to ${CASE_DOCKET_SCAN_LIMIT} cases or fewer: add a case number, case title, filing year, or facet.`);
       return;
     }
     const catLabel = indexedLabels.join(' AND ');

@@ -14,8 +14,15 @@
 // larger data file gzipped as <path>.gz (scripts/prepare_worker_assets.mjs);
 // a request for <path> is answered from <path>.gz with Content-Encoding: gzip.
 //
-// Kept free of Workers-only imports so scripts/test_site_worker.mjs can run it
-// under Node with a stub ASSETS binding.
+// The same browser check and document limits as the data Workers apply to
+// every data path (gate.js, the file every data Worker carries; TURNSTILE-
+// SPEC.md): the viewer passes Turnstile and posts the token to /session
+// (wrangler.toml run_worker_first), and each case's docket counts as a
+// document. This file keeps no Workers-only imports, so
+// scripts/test_site_worker.mjs can run it under Node with a stub ASSETS
+// binding; worker.js, the Worker's main module, adds the DailyQuota class.
+
+import { addressKey, chargeDocument, durableCounters, hasSession, readSession, startSession } from "./gate.js";
 
 // Must match run_worker_first in wrangler.toml (scripts/test_site_worker.mjs checks).
 export const GATED_PATHS = ["/data/*", "/archive/*", "/judges.json"];
@@ -25,6 +32,26 @@ export const OCR_PATH = /^\/(?:data|archive)\/ocr(?:[-/.]|$)/;
 // What the home page (HOME_ORIGINS in wrangler.toml) reads: two data files and
 // the live counts table, which is public and needs the Worker only for CORS.
 export const HOME_PATHS = ["/data/manifest.json", "/data/case-table-stats.json", "/LIVE.md"];
+// What gate.js needs from this Worker. Its cookies are sfsc_session and
+// sfsc_browser on sfsc.amyc.us; the data Worker keeps its own (sfscdata_*).
+export const GATE = {
+  cookiePrefix: "sfsc",
+  sessionHeader: "X-SFSC-Session",
+  viewer: "https://sfsc.amyc.us",
+};
+// Open summary files: the exact paths the amyc.us home page reads skip the
+// session check (they still need an allowed caller and pass the flood guard).
+export const OPEN_PATHS = HOME_PATHS;
+// Documents count toward the limits in gate.js: each case's docket,
+// archive/cases/**/<CASE>.json, and each case's parties and counsel file,
+// data/case-representation/<PREFIX>/<CASE>.json, one key per case. Every
+// other data file (manifests, facets, profiles, parquet tables, judges.json)
+// is an index file and never counts.
+export function documentKey(pathname) {
+  const m = /^\/archive\/cases\/(?:[A-Za-z0-9._-]+\/)*([A-Za-z0-9._-]+)\.json$/.exec(pathname)
+    || /^\/data\/case-representation\/[A-Za-z0-9._-]+\/([A-Za-z0-9._-]+)\.json$/.exec(pathname);
+  return m ? `case:${m[1].toUpperCase()}` : null;
+}
 const RETRY_AFTER_SECONDS = "60"; // the period of the RATE_LIMITER binding in wrangler.toml
 const NO_STORE = "no-store";
 const REVALIDATE = "public, max-age=0, must-revalidate";
@@ -144,9 +171,28 @@ async function dataAsset(request, env, url, home) {
   return new Response(request.method === "HEAD" ? null : gz.body, { status: 200, headers: out, encodeBody: "manual" });
 }
 
-export async function handleSite(request, env) {
+// `counters` answers the DailyQuota objects for a browser and an address
+// (gate.js durableCounters in the default export; memoryCounters in the
+// tests). `log` gets one line for each data request (Workers Logs): its
+// path kind, session state and limit outcome, never an address.
+export async function handleSite(request, env, { counters, fetchImpl = fetch, now = Date.now(), log = (line) => console.log(line) } = {}) {
   const url = new URL(request.url);
   const method = request.method;
+  const record = (fields) => log(JSON.stringify(fields));
+  const cfg = { ...GATE, origins: allowedOrigins(env) };
+
+  // POST /session from the site itself: a Turnstile token for a session.
+  if (url.pathname === "/session") {
+    if (!siteCaller(request, allowedOrigins(env))) return plain(403, "Forbidden\n");
+    if (method !== "POST") return plain(405, "Method not allowed\n", { Allow: "POST" });
+    const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+    const address = addressKey(ip);
+    if (env.RATE_LIMITER) {
+      const { success } = await env.RATE_LIMITER.limit({ key: address });
+      if (!success) return plain(429, "Too many requests. Retry in 60 seconds.\n", { "Retry-After": RETRY_AFTER_SECONDS });
+    }
+    return startSession(request, env, { ip, address, cors: {}, cfg, counters, fetchImpl, now, log: record });
+  }
 
   if (!isGated(url.pathname)) {
     // The live counts table is public; the home page gets it with CORS.
@@ -167,9 +213,10 @@ export async function handleSite(request, env) {
   if (OCR_PATH.test(url.pathname)) return plain(404, "Not Found\n");
   if (method !== "GET" && method !== "HEAD") return plain(405, "Method not allowed\n", { Allow: "GET, HEAD" });
 
+  const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+  const address = addressKey(ip);
   if (env.RATE_LIMITER) {
-    const ip = request.headers.get("CF-Connecting-IP") || "unknown";
-    const { success } = await env.RATE_LIMITER.limit({ key: ip });
+    const { success } = await env.RATE_LIMITER.limit({ key: address });
     if (!success) {
       return plain(429, "Too many requests. Retry in 60 seconds.\n", {
         "Retry-After": RETRY_AFTER_SECONDS,
@@ -178,11 +225,33 @@ export async function handleSite(request, env) {
     }
   }
 
-  return dataAsset(request, env, url, home);
+  // The browser check and the document limits (gate.js).
+  const cors = home ? { "Access-Control-Allow-Origin": home, Vary: "Origin" } : {};
+  const open = OPEN_PATHS.includes(url.pathname);
+  const docKey = open ? null : documentKey(url.pathname);
+  const session = await readSession(request, env, address, now, cfg);
+  if (!open && !hasSession(session) && env.REQUIRE_SESSION === "true") {
+    record({ kind: "site", document: Boolean(docKey), session: session.state, outcome: "no session" });
+    return plain(401, `Open the viewer at ${GATE.viewer}; it checks your browser first.\n`, { ...cors, [GATE.sessionHeader]: session.state });
+  }
+  const res = await dataAsset(request, env, url, home);
+  let outcome = open ? "open" : "index";
+  // A docket the build does not hold is a 404 and never counts.
+  if (docKey && counters && res.status !== 404) {
+    const charged = await chargeDocument(env, { session, address, key: docKey, cors, cfg, counters, now });
+    outcome = charged.outcome;
+    if (charged.refusal) {
+      record({ kind: "site", document: true, session: session.state, outcome });
+      return charged.refusal;
+    }
+  }
+  record({ kind: "site", document: Boolean(docKey), session: session.state, outcome });
+  res.headers.set(GATE.sessionHeader, session.state);
+  return res;
 }
 
 export default {
   fetch(request, env) {
-    return handleSite(request, env);
+    return handleSite(request, env, { counters: env.DAILY_QUOTA ? durableCounters(env.DAILY_QUOTA) : null });
   },
 };
