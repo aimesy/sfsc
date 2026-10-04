@@ -1,9 +1,10 @@
 // The sfsc site Worker: serves the slim site built by .github/workflows/pages.yml
 // (_site) as static assets on sfsc.amyc.us (README "Hosting").
 //
-// The viewer's own files (index.html, assets/) are plain static assets and
-// never run this code. Every data path (wrangler.toml run_worker_first) runs it
-// first, so the same gate as the sfsc-data Worker applies before any data file
+// All paths run this code first (wrangler.toml run_worker_first), so escaped
+// data aliases cannot reach the asset handler without the same gate as the
+// sfsc-data Worker. Ordinary viewer code and styles remain static assets.
+// Before any data file
 // is served: the caller must be the site itself (Origin, Sec-Fetch-Site or
 // Referer), each IP address is rate limited, and every answer is noindex.
 // The amyc.us home page may also read HOME_PATHS, with CORS. robots.txt is
@@ -30,7 +31,7 @@ export const GATED_PATHS = ["/data/*", "/archive/*", "/judges.json"];
 export const GATED = /^\/(?:data|archive)\/|^\/judges\.json$/;
 // OCR remains in GitHub. Never serve an older uploaded copy from this host.
 export const OCR_PATH = /^\/(?:data|archive)\/ocr(?:[-/.]|$)/;
-export const BULK_PATH = /^\/data\/(?:tentatives-[^/]+\.parquet|(?:cases|parties|attorneys|calendar|payments|representation|estate|judgments)\.parquet)(?:\.gz)?$|^\/data\/judgments\/(?:shards|record-ranges)(?:\/|$)/;
+export const BULK_PATH = /^\/data\/(?:tentatives-[^/]+\.parquet|(?:cases|parties|attorneys|calendar|payments|financials|representation|estate(?:_roles|_events)?|judgments)\.parquet)(?:\.gz)?$|^\/data\/judgments\/(?:shards|record-ranges)(?:\/|$)/;
 // What the home page (HOME_ORIGINS in wrangler.toml) reads: two data files and
 // the live counts table, which is public and needs the Worker only for CORS.
 export const HOME_PATHS = ["/data/manifest.json", "/data/case-table-stats.json", "/LIVE.md"];

@@ -356,7 +356,7 @@ jobs:
               "data/clerk-category-cases.json",
               "data/entity-profiles-manifest.json",
               "data/entity-profiles-lookup.json",
-              "data/financials.parquet",
+              "data/financials.parquet",  # private build input; removed before upload
               "data/judge-cases.json",
               "data/judge-facet.json",
               "data/judgment-coverage-by-case-type-year.json",
@@ -942,6 +942,7 @@ jobs:
             _site/data/parties.parquet \
             _site/data/calendar.parquet \
             _site/data/payments.parquet \
+            _site/data/financials.parquet \
             _site/data/estate_roles.parquet \
             _site/data/estate_events.parquet
           rm -rf _site/data/judgments/parquet _site/data/judgments/shards

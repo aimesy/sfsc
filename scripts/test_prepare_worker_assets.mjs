@@ -54,6 +54,21 @@ const big = JSON.stringify({ rows: Array.from({ length: 400 }, (_, i) => ({ i, n
   }
 }
 
+// Original source tables must not be uploaded, including the actual estate
+// filenames and compressed copies left by an older build.
+{
+  const paths = ['data/financials.parquet', 'data/financials.parquet.gz',
+    'data/estate_roles.parquet', 'data/estate_events.parquet.gz'];
+  const dir = site(Object.fromEntries(paths.map(path => [path, 'original source'])));
+  try {
+    const result = await prepareAssets(dir);
+    assert.equal(result.problems.length, paths.length);
+    assert.ok(result.problems.every(problem => problem.includes('is source data')));
+    assert.deepEqual(result.compressed, []);
+    for (const path of paths) assert.equal(readFileSync(join(dir, path), 'utf8'), 'original source');
+  } finally { rmSync(dir, {recursive: true, force: true}); }
+}
+
 // An oversized file outside the gated paths cannot be served gzipped: stop.
 {
   const dir = site({ "assets/js/huge.js": big, "index.html": "x" });

@@ -20,7 +20,7 @@ export const MAX_FILES = 20000;
 // The paths site-worker/index.js gates and can answer from a .gz copy.
 const GATED = /^(?:data|archive)\/|^judges\.json$/;
 export const OCR_PATH = /^(?:data|archive)\/ocr(?:[-/.]|$)/;
-export const BULK_PATH = /^data\/(?:tentatives-[^/]+\.parquet|(?:cases|parties|attorneys|calendar|payments|representation|estate|judgments)\.parquet)(?:\.gz)?$|^data\/judgments\/(?:shards|record-ranges)(?:\/|$)/;
+export const BULK_PATH = /^data\/(?:tentatives-[^/]+\.parquet|(?:cases|parties|attorneys|calendar|payments|financials|representation|estate(?:_roles|_events)?|judgments)\.parquet)(?:\.gz)?$|^data\/judgments\/(?:shards|record-ranges)(?:\/|$)/;
 
 function walk(dir, root = dir, out = []) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
