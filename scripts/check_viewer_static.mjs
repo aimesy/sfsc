@@ -1697,6 +1697,10 @@ assert.match(pagesWorkflow, /node scripts\/test_build_attorney_judgment_profiles
     'the private case directory checkout needs the read-only token');
   assert.match(pagesWorkflow, /repository_dispatch:\n    types: \[sfsc-data-updated\]/,
     'data updates must still redeploy the site');
+  assert.doesNotMatch(pagesWorkflow, /secrets\.SFSC_DATA_REPOSITORY|secrets\.SFSC_DATA_TOKEN/,
+    'the site payload must come from aimesy/sfsc-data master, not the frozen August snapshot');
+  assert.match(pagesWorkflow, /^  schedule:\n    - cron: '[^']+'$/m,
+    'the site must rebuild daily, since tentative publication sends no dispatch');
   assert.match(pagesWorkflow, /data_ref:\n        description:/, 'manual runs must still accept a data ref');
   assert.doesNotMatch(pagesWorkflow, /materialize_pages_ocr|_ocr_cache|--publish-dir/,
     'site builds must not download, cache, or upload OCR text');

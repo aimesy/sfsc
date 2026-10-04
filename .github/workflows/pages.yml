@@ -17,6 +17,12 @@ on:
         default: 'master'
   repository_dispatch:
     types: [sfsc-data-updated]
+  # Daily refresh. Courtproj captures tentative rulings from 17:00 Pacific
+  # (00:00 UTC in summer, 01:00 UTC in winter; the last department lands about
+  # an hour later), then publishes them to aimesy/sfsc-data within 30 minutes,
+  # with [skip ci] and no dispatch. This rebuilds the site after that.
+  schedule:
+    - cron: '23 3 * * *'
 
 permissions:
   contents: read
@@ -28,9 +34,9 @@ concurrency:
 jobs:
   # The data Worker at sfsc-data.amyc.us (worker/, README "Data Worker"). The
   # site deploy waits for it, so a failed Worker deploy leaves the current
-  # site live. Each deploy empties the Worker's cache, so a data update never
-  # redeploys it, a push only when worker/ or this workflow changed, and a
-  # manual run always.
+  # site live. Each deploy empties the Worker's cache, so a data update or the
+  # daily refresh never redeploys it, a push only when worker/ or this workflow
+  # changed, and a manual run always.
   data-worker:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -58,7 +64,7 @@ jobs:
           BEFORE: ${{ github.event.before }}
         run: |
           deploy=true
-          if [ "$EVENT" = repository_dispatch ]; then
+          if [ "$EVENT" = repository_dispatch ] || [ "$EVENT" = schedule ]; then
             deploy=false
           elif [ "$EVENT" = push ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             if git diff --quiet "$BEFORE" HEAD -- worker/ .github/workflows/pages.yml; then deploy=false; fi
@@ -221,8 +227,11 @@ jobs:
       - name: Check out data repo (Pages payload)
         uses: actions/checkout@v4
         with:
-          token: ${{ secrets.SFSC_DATA_TOKEN }}
-          repository: ${{ secrets.SFSC_DATA_REPOSITORY }}
+          # aimesy/sfsc-data master, where the daily tentatives and promoted
+          # cases land, read with the data Worker's read-only token. The old
+          # SFSC_DATA_REPOSITORY secret named a snapshot frozen in August.
+          token: ${{ secrets.SFSC_DATA_ACCESS }}
+          repository: aimesy/sfsc-data
           ref: ${{ github.event.client_payload.data_ref || github.event.inputs.data_ref || 'master' }}
           path: _data_repo
           sparse-checkout-cone-mode: false
@@ -287,12 +296,12 @@ jobs:
       - name: Materialize slim site directory
         shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.SFSC_DATA_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.SFSC_DATA_ACCESS }}
           # Workflow GITHUB_TOKEN pushes do not trigger push workflows. When this
           # deploy is chained from a completed data workflow, publish the current
           # product branch tip, not the triggering workflow's original SHA.
           SFSC_PAGES_SOURCE_REF: ${{ github.event_name == 'push' && github.sha || 'master' }}
-          SFSC_DATA_REPOSITORY: ${{ secrets.SFSC_DATA_REPOSITORY }}
+          SFSC_DATA_REPOSITORY: aimesy/sfsc-data
           SFSC_DATA_REF: ${{ github.event.client_payload.data_ref || github.event.inputs.data_ref || 'master' }}
         run: |
           set -euo pipefail
