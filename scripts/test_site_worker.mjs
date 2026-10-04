@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { gzipSync, gunzipSync } from "node:zlib";
 import { handleSite, isGated, GATED_PATHS, HOME_PATHS, documentKey, OPEN_PATHS, isOpenPath } from "../site-worker/index.js";
 import { checkGate } from "../worker/gate.contract.mjs";
+import { memoryCounters } from "../site-worker/gate.js";
 
 const SITE = "https://sfsc.amyc.us";
 const HOME = "https://amyc.us";
@@ -250,42 +251,87 @@ async function site(path, { method = "GET", headers = {}, e = env() } = {}) {
   for (const index of ["/data/manifest.json", "/judges.json", "/data/litigants.json", "/archive/case-directory/manifest.json"]) {
     assert.equal(documentKey(index), null, `${index} is an index file`);
   }
-  assert.deepEqual(OPEN_PATHS.slice(0, HOME_PATHS.length), HOME_PATHS);
-  // The statistics preview's files: exact names, and the shard and topic shapes.
+  // Only aggregate files are open, by exact path: the home page's files, the
+  // judge, location, status and outcome facets, and the profile metrics manifest.
+  assert.deepEqual(OPEN_PATHS, [
+    ...HOME_PATHS,
+    "/data/judge-facet.json", "/data/location-facet.json", "/data/status-facet.json", "/data/outcome-facet.json",
+    "/data/profile-metrics-manifest.json",
+  ]);
+  for (const p of OPEN_PATHS) assert.equal(isOpenPath(p), true, p);
+  // Files with records about a named or identifiable person, and anything
+  // under a prefix or with another shape, need a session.
   for (const p of [
-    "/judges.json", "/data/case-category-statistics.json", "/data/clerk-categories.json", "/data/judge-facet.json",
-    "/data/location-facet.json", "/data/status-facet.json", "/data/outcome-facet.json", "/data/profile-metrics-manifest.json",
+    "/judges.json", "/data/case-category-statistics.json", "/data/clerk-categories.json",
     "/data/attorney-practice-rankings.json", "/data/profile-metrics-judicial_officers-000.json",
     "/data/profile-metrics-attorneys-000.json", "/data/profile-metrics-litigants-003.json",
     "/data/attorney-practice-rankings/all_matters.json", "/data/attorney-practice-rankings/family_child_custody_support_parentage.json",
-  ]) assert.equal(isOpenPath(p), true, p);
-  // Nothing else: no prefix, no other shape, no docket or per case file.
-  for (const p of [
-    "/data/case-category-statistics.json.gz", "/judges.json/x", "/data/case-category-statistics", "/data/judge-cases.json",
-    "/data/location-cases.json", "/data/profile-metrics.json", "/data/profile-metrics-judges-000.json",
-    "/data/profile-metrics-litigants-0000.json", "/data/profile-metrics-litigants-000.json.gz",
-    "/data/attorney-practice-rankings/all_matters.txt", "/data/attorney-practice-rankings/sub/x.json",
-    "/data/attorney-practice-rankings/../litigants.json", "/data/attorney-practice-rankings.txt", "/data/litigants.json",
-    "/data/case-representation/CGC/CGC24617294.json", "/archive/cases/CGC24617294.json", "/data/entity-profiles-manifest.json",
+    "/data/judge-facet.json.gz", "/judges.json/x", "/data/judge-facet", "/data/judge-cases.json",
+    "/data/location-cases.json", "/data/profile-metrics.json", "/data/profile-metrics-manifest.json/x",
+    "/data/litigants.json", "/data/case-representation/CGC/CGC24617294.json", "/archive/cases/CGC24617294.json",
+    "/data/entity-profiles-manifest.json",
   ]) assert.equal(isOpenPath(p), false, p);
 }
 
-// With REQUIRE_SESSION "true", the statistics preview's files open without a
-// session; a docket and other data files still need one.
+// With REQUIRE_SESSION "true", the open aggregate files answer without a
+// session; person records, a docket and other data files need one.
 {
   const strict = env({ REQUIRE_SESSION: "true", SESSION_KEY: "k", TURNSTILE_SECRET_KEY: "t" });
-  for (const p of ["/judges.json", "/data/manifest.json"]) {
+  for (const p of ["/data/manifest.json", "/data/case-table-stats.json"]) {
     const res = await handleSite(new Request(`${SITE}${p}`, { headers: { Origin: SITE } }), strict, { log: () => {} });
     assert.equal(res.status, 200, `${p} is open`);
   }
-  for (const p of ["/data/judge-facet.json", "/data/profile-metrics-litigants-000.json", "/data/attorney-practice-rankings/eviction.json"]) {
+  for (const p of ["/data/judge-facet.json", "/data/profile-metrics-manifest.json"]) {
     const res = await handleSite(new Request(`${SITE}${p}`, { headers: { Origin: SITE } }), strict, { log: () => {} });
     assert.notEqual(res.status, 401, `${p} skips the session check`);
   }
-  for (const p of ["/archive/cases/CGC24617294.json", "/data/litigants.json"]) {
+  for (const p of [
+    "/judges.json", "/data/case-category-statistics.json", "/data/clerk-categories.json",
+    "/data/attorney-practice-rankings.json", "/data/attorney-practice-rankings/eviction.json",
+    "/data/profile-metrics-judicial_officers-000.json", "/data/profile-metrics-attorneys-000.json",
+    "/data/profile-metrics-litigants-000.json", "/archive/cases/CGC24617294.json", "/data/litigants.json",
+  ]) {
     const res = await handleSite(new Request(`${SITE}${p}`, { headers: { Origin: SITE } }), strict, { log: () => {} });
     assert.equal(res.status, 401, `${p} needs a session`);
   }
+}
+
+// Statistics files behind the session are index files: with a session they
+// are served without touching the document counters, so they never count
+// toward the per check, daily or weekly document limits.
+{
+  const strict = env({ REQUIRE_SESSION: "true", SESSION_KEY: "k", TURNSTILE_SECRET_KEY: "t" });
+  for (const p of [
+    "/judges.json", "/data/case-category-statistics.json", "/data/clerk-categories.json",
+    "/data/attorney-practice-rankings.json", "/data/attorney-practice-rankings/eviction.json",
+    "/data/profile-metrics-judicial_officers-000.json", "/data/profile-metrics-attorneys-000.json",
+    "/data/profile-metrics-litigants-000.json",
+  ]) assert.equal(documentKey(p), null, `${p} is an index file`);
+  // Through a real session with a per check allowance of 2: eight statistics
+  // files leave the whole allowance for documents.
+  const everything = { async fetch() { return new Response("{}", { headers: { "Content-Type": "application/json" } }); } };
+  const e = { ...strict, ASSETS: everything, DOCUMENTS_PER_CHECK: "2" };
+  const counters = memoryCounters();
+  const ip = "198.51.100.9";
+  const turnstile = async () => Response.json({ success: true, hostname: "sfsc.amyc.us", action: "" });
+  const started = await handleSite(new Request(`${SITE}/session`, { method: "POST", headers: { Origin: SITE, "CF-Connecting-IP": ip }, body: "tok" }), e, { counters, fetchImpl: turnstile, log: () => {} });
+  assert.equal(started.status, 204);
+  const cookie = started.headers.getSetCookie().map((line) => line.split(";")[0]).join("; ");
+  const get = (p) => handleSite(new Request(`${SITE}${p}`, { headers: { Origin: SITE, "CF-Connecting-IP": ip, Cookie: cookie } }), e, { counters, log: () => {} });
+  for (const p of [
+    "/judges.json", "/data/case-category-statistics.json", "/data/clerk-categories.json",
+    "/data/attorney-practice-rankings.json", "/data/attorney-practice-rankings/eviction.json",
+    "/data/profile-metrics-judicial_officers-000.json", "/data/profile-metrics-attorneys-000.json",
+    "/data/profile-metrics-litigants-000.json",
+  ]) {
+    const res = await get(p);
+    assert.equal(res.status, 200, `${p} with a session`);
+    assert.equal(res.headers.get("X-SFSC-Session"), "ok");
+  }
+  for (const n of [1, 2]) assert.equal((await get(`/archive/cases/CGC2400000${n}.json`)).status, 200, `document ${n}`);
+  const third = await get("/archive/cases/CGC24000003.json");
+  assert.equal(third.status, 401, "the third document needs the next check");
+  assert.equal(third.headers.get("X-Check"), "visible");
 }
 
 // A docket the build does not hold is a 404 and never counts.

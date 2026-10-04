@@ -66,12 +66,14 @@ data request carries a session), and posts the token to that Worker's
 address, and on the first check a browser ID cookie for 400 days (the site
 Worker's are `sfsc_*`, the data Worker's `sfscdata_*`). With
 `REQUIRE_SESSION = "true"` a request without a session gets 401, except the
-open summary files each Worker lists in `OPEN_PATHS` (what the home page
-reads, plus on the site the aggregate statistics courtproj's statistics
-preview reads: `/judges.json`, the case category and clerk category files,
-the judge, location, status and outcome facets, the profile metrics manifest
-and its shards, and the attorney rankings and their topic files; site Worker
-`OPEN_PATHS` and `OPEN_PATTERNS`). Documents are each case's docket (`archive/cases/**/<CASE>.json`, one
+open summary files each Worker lists in `OPEN_PATHS`, exact paths only.
+Only aggregate files are open: what the home page reads, plus on the site the
+judge, location, status and outcome facets (labels and counts) and the
+profile metrics manifest. Anything with records about a named or
+identifiable person needs a session, even when IDs are hashed: the attorney
+rankings and their topic files, the profile metrics shards, `/judges.json`
+and the case and clerk category files, whose labels can name a party or a
+trust. Documents are each case's docket (`archive/cases/**/<CASE>.json`, one
 per case number), each case's `data/case-representation/` file on the site,
 and on the data Worker each document's PDF and OCR text (one per SHA-256), any
 other release PDF and each bulk OCR text shard; everything else never counts.

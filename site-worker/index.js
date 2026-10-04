@@ -40,32 +40,26 @@ export const GATE = {
   viewer: "https://sfsc.amyc.us",
 };
 // Open summary files skip the session check (they still need an allowed
-// caller and pass the flood guard): what the amyc.us home page reads, and the
-// aggregate statistics courtproj's statistics preview reads through its proxy
-// for its Statistics mode. Each was checked on October 3, 2026 to hold only
-// labels, counts, rates and rankings (attorney rankings carry five sample case
-// numbers each), no docket entries or filings. Only HOME_PATHS get CORS for
-// the home page.
+// caller and pass the flood guard). Only aggregate files are open: what the
+// amyc.us home page reads, and facets that hold only labels and counts by
+// judge, courtroom, status and outcome, plus the profile metrics manifest
+// (shard names and counts). Each was walked key by key on October 4, 2026.
+// Anything with records about a named or identifiable person needs a session,
+// even when IDs are hashed: the attorney rankings and their topic files, the
+// profile metrics shards (judges, attorneys, litigants), /judges.json (the
+// roster, with pro tem attorneys), and the case and clerk category files,
+// whose labels can name a party, a trust or a trustee. Exact paths only,
+// never a prefix or a pattern. Only HOME_PATHS get CORS for the home page.
 export const OPEN_PATHS = [
   ...HOME_PATHS,
-  "/judges.json",
-  "/data/case-category-statistics.json",
-  "/data/clerk-categories.json",
   "/data/judge-facet.json",
   "/data/location-facet.json",
   "/data/status-facet.json",
   "/data/outcome-facet.json",
   "/data/profile-metrics-manifest.json",
-  "/data/attorney-practice-rankings.json",
-];
-// The shards the profile metrics manifest lists and the topic files the
-// attorney rankings list (detail_path), by exact file name shape only.
-export const OPEN_PATTERNS = [
-  /^\/data\/profile-metrics-(?:judicial_officers|attorneys|litigants)-\d{3}\.json$/,
-  /^\/data\/attorney-practice-rankings\/[a-z0-9_]{1,64}\.json$/,
 ];
 export function isOpenPath(pathname) {
-  return OPEN_PATHS.includes(pathname) || OPEN_PATTERNS.some((re) => re.test(pathname));
+  return OPEN_PATHS.includes(pathname);
 }
 // Documents count toward the limits in gate.js: each case's docket,
 // archive/cases/**/<CASE>.json, and each case's parties and counsel file,
