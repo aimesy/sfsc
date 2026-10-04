@@ -38,7 +38,7 @@ operated by the San Francisco Superior Court.
 
 This repository and `aimesy/sfsc-data` are private, and GitHub Pages cannot
 serve a private repository on this account's plan, so both are served by
-Cloudflare Workers on the account's Free plan.
+Cloudflare Workers on the account's Workers Paid plan.
 
 `.github/workflows/pages.yml` builds the slim site (`_site`) as before, from
 the data snapshot named by `SFSC_DATA_REPOSITORY` plus the case directory from
@@ -167,16 +167,19 @@ Secrets, in this repository's Actions secrets:
 
 The job `data-worker` deploys `worker/` only when it or the workflow changed
 (each deploy empties its cache), or on a manual run; the site deploy waits for
-it. On the Free plan the account has 100,000 Worker requests a day, shared by
-every Worker: each data file the site serves counts once, each file from
-`sfsc-data.amyc.us` twice, and a document three times on a cache miss. Past
-the limit Cloudflare answers error 1027 until midnight UTC; nothing is billed.
+it. Worker requests, CPU time and Durable Object usage share the account's
+Workers Paid allowances. Every static path runs the site Worker before its
+asset handler. A request from `sfsc-data.amyc.us` also invokes the cached
+Release entrypoint, and a document checks its counters before content is
+returned. The browser and document limits remain separate from billing.
 Bot Fight Mode on `amyc.us` can challenge GitHub's runners, so the live checks
 after each deploy warn instead of failing on a challenge.
 
 OCR text, curated sidecars, the OCR index and release text shards stay in
-GitHub. The viewer fetches them on demand through the data Worker, which
-applies the same origin check and rate limit as document downloads. Site
+GitHub. The viewer receives one complete OCR record at a time through the
+data Worker, which reads only its verified private source range and applies
+the same session and document limits as document downloads. Full text shards
+and internal range indexes cannot be requested through the public gateway. Site
 builds neither download OCR releases nor unpack or upload their text. Asset
 preparation rejects OCR paths, and the site Worker refuses those paths even
 if an older deployment contained them.

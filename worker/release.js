@@ -7,7 +7,7 @@
 // repository's document releases. The viewer reads both through this Worker at
 // https://sfsc-data.amyc.us/, whose URLs mirror GitHub's:
 //   /<ref>/<path>                                    a file in aimesy/sfsc-data (raw.githubusercontent.com)
-//   /aimesy/<repo>/releases/download/<tag>/<name>    a document PDF or verified OCR JSON/NDJSON release asset
+//   /aimesy/<repo>/releases/download/<tag>/<name>    a document PDF or individual OCR JSON release asset
 //   /history/<path>                                  the last 20 commits that changed one case JSON
 //   /ref                                             the commit at master
 //   /session                                         POST a Turnstile token; answers with a session cookie
@@ -21,7 +21,9 @@
 // The cache sits in front of each entrypoint, so the gateway must stay
 // uncached or a cache hit would skip the origin check and the rate limit.
 
-import { addressKey, chargeDocument, hasSession, readSession, startSession } from "./gate.js";
+import { addressKey, chargeDocument, checkSessionAccess, hasSession, readSession, startSession } from "./gate.js";
+import { privateJudgmentSource, serveJudgmentRecord } from "./judgment-record.js";
+import { privateOcrSource, serveOcrRecord } from "./ocr-record.js";
 
 export const REPO = "aimesy/sfsc-data";
 export const BRANCH = "master";
@@ -30,12 +32,19 @@ export const BRANCH = "master";
 // list equal to this one.
 export const RELEASE_REPOS = ["aimesy/sfsc-data", "aimesy/sfsc"];
 // Files the viewer reads from aimesy/sfsc-data: case JSON, the case directory,
-// the case and OCR indexes and shards, document objects, and data/ exports.
-export const DATA_PATH = /^(?:archive|data)\/[A-Za-z0-9._\/-]+$/;
-// Existing OCR assets are SHA-named JSON sidecars or ocr-text-xx.ndjson
-// shards under ocr-* release tags. Do not expose arbitrary release files.
+// browse indexes, document objects, and selected source records.
+export const DATA_PATH = /^archive\/(?:cases\/(?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+\.json|case-directory\/[A-Za-z0-9._\/-]+\.(?:json|ndjson)|(?:cases|document)-index\.ndjson|(?:documents|objects)\/[A-Za-z0-9._\/-]+\.pdf)$|^data\/ocr(?:-curated)?\/[0-9a-f]{64}\.json$/;
+const SUMMARY_FILES = new Set("manifest.json attorney-practice-rankings.json judgment-rankings.json case-table-stats.json case-category-statistics.json clerk-categories.json clerk-category-cases.json judge-cases.json judge-facet.json judgment-coverage-by-case-type-year.json litigants.json location-cases.json location-facet.json outcome-cases.json outcome-facet.json profile-metrics-manifest.json profile-metrics.json status-cases.json status-facet.json vexatious-cases.json vexatious-facet.json".split(" "));
+function summaryPath(path) {
+  return path.startsWith("data/") && (SUMMARY_FILES.has(path.slice(5))
+    || /^data\/(?:entity-profiles-|profile-metrics-)[A-Za-z0-9._-]+\.json$/.test(path)
+    || /^data\/(?:judgment-rankings|attorney-practice-rankings|profile-metrics|litigants|case-representation)\/[A-Za-z0-9._\/-]+\.json$/.test(path)
+    || path === "data/judgments/manifest.json");
+}
+// Only SHA-named OCR JSON sidecars may be requested as release assets.
+// NDJSON shards are private inputs to the individual OCR record handler.
 export const ASSET_PATH = /^(aimesy\/(?:sfsc-data|sfsc))\/releases\/download\/([A-Za-z0-9._-]{1,100})\/([A-Za-z0-9._-]{1,200}\.(?:pdf|json|ndjson))$/;
-const OCR_ASSET_NAME = /^(?:[0-9a-f]{64}\.json|ocr-text-[0-9a-f]{2}\.ndjson)$/;
+const OCR_ASSET_NAME = /^[0-9a-f]{64}\.json$/;
 const OCR_RELEASE_TAG = /^ocr-[A-Za-z0-9._-]{1,96}$/;
 // Version history: only for case JSON.
 export const HISTORY_PATH = /^history\/(archive\/cases\/[A-Za-z0-9._\/-]+\.json)$/;
@@ -101,12 +110,14 @@ export const OPEN_PATHS = ["/master/archive/case-directory/manifest.json", "/mas
 //   each document: its PDF release asset (named by its SHA-256) and its OCR
 //     text, whether the JSON sidecar under data/ocr/ or data/ocr-curated/ or
 //     the OCR release asset (named by the PDF's SHA-256), all one key;
-//   any other release PDF, and each bulk OCR text shard (an ocr-text-xx.ndjson
-//     release asset or archive/ocr-text-shards/), one each.
-// Everything else (the case directory, indexes, shards, data/ exports, the
-// judgment shards, /history, /ref) is an index file and never counts.
+//   any other release PDF, one document;
+//   each judgment case, sharing its case key with the docket and representation.
+// Browse metadata and summary files never count. Full source tables and text
+// shards are denied; private range indexes are reachable only inside Release.
 const SHA256_NAME = /^([0-9a-f]{64})\.(?:pdf|json)$/;
 export function documentKey(target) {
+  if (target?.kind === "judgment") return `case:${target.caseNumber}`;
+  if (target?.kind === "ocr") return `doc:${target.sha}`;
   if (target?.kind === "asset") {
     const named = SHA256_NAME.exec(target.name);
     return named ? `doc:${named[1]}` : `asset:${target.repo}/${target.tag}/${target.name}`;
@@ -114,9 +125,13 @@ export function documentKey(target) {
   if (target?.kind !== "file") return null;
   const docket = /^archive\/cases\/(?:[A-Za-z0-9._-]+\/)*([A-Za-z0-9._-]+)\.json$/.exec(target.path);
   if (docket) return `case:${docket[1].toUpperCase()}`;
+  const representation = /^data\/case-representation\/[A-Za-z0-9._-]+\/([A-Za-z0-9._-]+)\.json$/.exec(target.path);
+  if (representation) return `case:${representation[1].toUpperCase()}`;
   const ocr = /^data\/ocr(?:-curated)?\/([0-9a-f]{64})\.json$/.exec(target.path);
   if (ocr) return `doc:${ocr[1]}`;
-  if (/^archive\/ocr-text-shards\/[A-Za-z0-9._-]+\.ndjson$/.test(target.path)) return `file:${target.path}`;
+  const pdf = /(?:^|\/)([0-9a-f]{64})\.pdf$/.exec(target.path);
+  if (pdf) return `doc:${pdf[1]}`;
+  if (target.path.endsWith(".pdf")) return `file:${target.path}`;
   return null;
 }
 
@@ -143,7 +158,12 @@ export function route(pathname) {
   if (!m) return null;
   const [, ref, path] = m;
   if (!(SHA.test(ref) || ref === BRANCH)) return null;
-  if (!DATA_PATH.test(path) && path !== "LIVE.md") return null;
+  const judgment = /^data\/judgments\/cases\/([A-Z0-9]{1,64})\.json$/.exec(path);
+  if (judgment) return {kind: "judgment", ref, caseNumber: judgment[1]};
+  const ocr = /^data\/ocr-records\/([0-9a-f]{64})\.json$/.exec(path);
+  if (ocr) return {kind: "ocr", ref, sha: ocr[1]};
+  if (path === "archive/ocr-index.json") return {kind: "file", ref, path: "archive/ocr-browse-index.json"};
+  if (!DATA_PATH.test(path) && !summaryPath(path) && path !== "LIVE.md") return null;
   return { kind: "file", ref, path };
 }
 
@@ -271,6 +291,10 @@ export async function handleGateway(request, env, deps = {}) {
     record({ kind: target.kind, document: Boolean(docKey), session: session.state, outcome: "no session" });
     return plain(401, `Open the viewer at ${GATE.viewer}; it checks your browser first.\n`, { ...cors, [GATE.sessionHeader]: session.state });
   }
+  if (!open) {
+    const refusal = await checkSessionAccess(env, {session, cors, cfg, counters, now});
+    if (refusal) return refusal;
+  }
   let outcome = open ? "open" : "index";
   if (docKey && counters) {
     const charged = await chargeDocument(env, { session, address, key: docKey, cors, cfg, counters, now });
@@ -295,6 +319,7 @@ export async function handleGateway(request, env, deps = {}) {
   addVary(out.headers, "Origin");
   out.headers.set("X-Robots-Tag", "noindex");
   out.headers.set(GATE.sessionHeader, session.state);
+  if (!open) out.headers.set("Cache-Control", "private, no-store");
   return out;
 }
 
@@ -375,7 +400,8 @@ async function assetMap(repo, tag, env, fetchImpl) {
 function signedAssetUrl(location) {
   try {
     const u = new URL(location);
-    return u.protocol === "https:" && /(^|\.)(githubusercontent\.com|github\.com)$/.test(u.hostname) ? u.href : null;
+    return u.protocol === "https:" && !u.username && !u.password && !u.hash && (!u.port || u.port === "443")
+      && /(^|\.)(githubusercontent\.com|github\.com)$/.test(u.hostname) ? u.href : null;
   } catch {
     return null;
   }
@@ -461,8 +487,21 @@ async function historyResponse(target, env, fetchImpl) {
 // release's name -> id map (null if there is no such release); index.js routes
 // it through the cached /_assets/<owner>/<repo>/<tag>, with a query that
 // changes every ten minutes when `fresh`.
-export async function handleRelease(request, env, fetchImpl = fetch, lookup = async () => undefined) {
+export async function handleRelease(request, env, fetchImpl = fetch, lookup = async () => undefined, loadPrivate) {
   const url = new URL(request.url);
+
+  const privateSource = privateJudgmentSource(url.pathname) || privateOcrSource(url.pathname);
+  if (privateSource) {
+    const headers = privateSource.range ? {Range: privateSource.range} : {};
+    if (privateSource.kind === "asset") {
+      return assetResponse(new Request(request.url, {headers}), {...privateSource, repo: REPO}, env, fetchImpl, lookup);
+    }
+    let response;
+    try {
+      response = await fetchImpl(`https://raw.githubusercontent.com/${REPO}/${privateSource.ref}/${privateSource.path}`, {headers: upstreamHeaders(env, headers)});
+    } catch { return plain(502, "GitHub unreachable.\n"); }
+    return fileResponse(response, privateSource.path, SHA.test(privateSource.ref) ? IMMUTABLE : MASTER, request.method);
+  }
 
   const internal = /^\/_assets\/(aimesy\/[A-Za-z0-9._-]+)\/([^/]+)$/.exec(url.pathname);
   if (internal) {
@@ -474,6 +513,9 @@ export async function handleRelease(request, env, fetchImpl = fetch, lookup = as
   const target = route(url.pathname);
   if (target?.kind === "session") return plain(404, "Not found\n");
   if (!target || target.kind === "robots") return plain(404, "Not found\n");
+  const privateFetch = loadPrivate || ((req) => handleRelease(req, env, fetchImpl, lookup));
+  if (target.kind === "judgment") return serveJudgmentRecord(request, target, privateFetch);
+  if (target.kind === "ocr") return serveOcrRecord(request, target, privateFetch);
 
   if (target.kind === "ref") {
     let res;

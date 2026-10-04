@@ -26,8 +26,8 @@ function viewer(fetchImpl) {
   };
   const functions = new Function('fetch', 'crypto', 'TextDecoder', 'window', 'DATA_WORKER_ROOT', 'DATA_RAW_BASE', 'DATA_RAW_BASES',
     `const ocrSidecarCache = new Map();\n${source}\nreturn {
-      fetchOcrSidecar, fetchOcrArchiveMeta, fetchOcrTextShard, fetchOcrReleaseShard,
-      ocrReleaseAssetUrl, ocrIndexUrls, ocrTextShardUrls, validateOcrSidecar, parseOcrShard,
+      fetchOcrSidecar, fetchOcrArchiveMeta,
+      ocrReleaseAssetUrl, ocrIndexUrls, validateOcrSidecar,
     };`)(fetch, webcrypto, TextDecoder, {}, ROOT, BASE, [BASE]);
   return { ...functions, calls };
 }
@@ -41,10 +41,8 @@ const sidecar = (sha256 = sha, text = 'Full OCR 😀') => ({ sha256, text, store
 {
   const app = viewer(missing);
   assert.deepEqual(app.ocrIndexUrls(), [`${BASE}archive/ocr-index.json`]);
-  assert.deepEqual(app.ocrTextShardUrls('ab'), [`${BASE}archive/ocr-text-shards/ab.ndjson`]);
+  assert.equal(app.ocrReleaseAssetUrl(released), '', 'bulk release text is never fetched');
   assert.equal(app.ocrReleaseAssetUrl(direct), `${ROOT}${direct.slice('https://github.com/'.length).replace('aimesy/sfsc/', 'aimesy/sfsc-data/')}`);
-  assert.equal(app.ocrReleaseAssetUrl(released), `${ROOT}${released.slice('https://github.com/'.length).replace('aimesy/sfsc/', 'aimesy/sfsc-data/')}`);
-  assert.equal(app.ocrReleaseAssetUrl(`${ROOT}${released.slice('https://github.com/'.length)}`), `${ROOT}${released.slice('https://github.com/'.length).replace('aimesy/sfsc/', 'aimesy/sfsc-data/')}`);
   for (const url of [
     direct.replace('github.com', 'evil.example'), direct.replace('github.com', 'github.com.evil.example'),
     direct.replace('github.com/', 'github.com@evil.example/'), direct.replace('aimesy/sfsc/', 'aimesy/other/'),
@@ -52,7 +50,6 @@ const sidecar = (sha256 = sha, text = 'Full OCR 😀') => ({ sha256, text, store
     `${direct}?token=x`, `${direct}#fragment`, direct.replace('/ocr-', '/..%2focr-'),
     released.replace('ocr-text-00', 'ocr-text-zz'), released.replace('ocr-text-00', 'ocr-text-000'),
   ]) assert.equal(app.ocrReleaseAssetUrl(url), '', url);
-  await assert.rejects(app.fetchOcrReleaseShard('https://evil.example/ocr-text-00.ndjson'), /invalid OCR release shard URL/);
   assert.equal(app.calls.length, 0);
 }
 
@@ -104,39 +101,22 @@ const sidecar = (sha256 = sha, text = 'Full OCR 😀') => ({ sha256, text, store
   await assert.rejects(corrupt.fetchOcrSidecar(sha), /OCR asset sha256 mismatch/);
 }
 
-// A shared release shard is fetched once and checked against its full metadata.
+// Records sharing a prefix are separate metered requests, never a whole shard.
 {
-  const payload = `${JSON.stringify(sidecar())}\n${JSON.stringify(sidecar(second, 'Second full OCR'))}\n`;
-  const key = 'ocr-complaints-2026-08-08-batch-001/00';
-  const metadata = { url: released, bytes: Buffer.byteLength(payload), sha256: bodyHash(payload), record_count: 2 };
-  const index = { documents: [sha, second].map((sha256) => ({ sha256, text_shard: key, plain_text_ref: `release-shard:${key}` })), text_shards: { [key]: metadata } };
-  const app = viewer((url) => url.endsWith('archive/ocr-index.json') ? json(index)
-    : url.includes('/releases/download/') ? new Response(payload) : missing());
-  const rows = await Promise.all([app.fetchOcrSidecar(sha), app.fetchOcrSidecar(second)]);
-  assert.equal(rows[0].text, 'Full OCR 😀');
-  assert.equal(rows[1].text, 'Second full OCR');
-  assert.equal(app.calls.filter(({ url }) => url.includes('/releases/download/')).length, 1);
-  const members = new Set([sha, second]);
-  await assert.rejects(app.parseOcrShard(new Response(payload), { ...metadata, bytes: 0 }, members), /byte count mismatch/);
-  await assert.rejects(app.parseOcrShard(new Response(payload), { ...metadata, sha256: 'c'.repeat(64) }, members), /sha256 mismatch/);
-  await assert.rejects(app.parseOcrShard(new Response(payload), { ...metadata, record_count: 1 }, members), /record count mismatch/);
-  await assert.rejects(app.parseOcrShard(new Response(payload), metadata, new Set([sha])), /membership mismatch/);
-  await assert.rejects(app.parseOcrShard(new Response('invalid JSON\n')), /invalid OCR shard JSON/);
-  await assert.rejects(app.parseOcrShard(new Response(`${JSON.stringify(sidecar())}\n${JSON.stringify(sidecar())}\n`)), /duplicate OCR shard record/);
-  const absentMetadata = viewer((url) => url.endsWith('archive/ocr-index.json') ? json({
-    documents: index.documents, text_shards: { [key]: { url: released } },
-  }) : missing());
-  await assert.rejects(absentMetadata.fetchOcrSidecar(sha), /integrity metadata/);
-}
-
-// Raw repository shards have no payload metadata, but must identify every row.
-{
+  const neighbor = 'a'.repeat(63) + 'b';
   const app = viewer((url) => url.endsWith('archive/ocr-index.json') ? json({ documents: [] })
-    : url.endsWith('/aa.ndjson') ? new Response(`${JSON.stringify(sidecar())}\n`) : missing());
-  assert.equal((await app.fetchOcrSidecar(sha)).text, 'Full OCR 😀');
-  const malformed = viewer((url) => url.endsWith('archive/ocr-index.json') ? json({ documents: [] })
-    : url.endsWith('/aa.ndjson') ? new Response('bad JSON\n') : missing());
-  await assert.rejects(malformed.fetchOcrSidecar(sha), /invalid OCR shard JSON/);
+    : url.endsWith(`ocr-records/${sha}.json`) ? json(sidecar())
+      : url.endsWith(`ocr-records/${neighbor}.json`) ? json(sidecar(neighbor, 'Second complete OCR')) : missing());
+  const rows = await Promise.all([app.fetchOcrSidecar(sha), app.fetchOcrSidecar(neighbor)]);
+  assert.equal(rows[0].text, 'Full OCR 😀');
+  assert.equal(rows[1].text, 'Second complete OCR');
+  assert.equal(app.calls.filter(({url}) => url.includes('ocr-records/')).length, 2);
+  assert.ok(app.calls.every(({url}) => !url.endsWith('.ndjson')));
+  const invalid = viewer((url) => url.endsWith('archive/ocr-index.json') ? json({ documents: [] })
+    : url.includes('ocr-records/') ? json(sidecar(second)) : missing());
+  await assert.rejects(invalid.fetchOcrSidecar(sha), /sha256 mismatch/);
+  const leakedIndex = viewer((url) => url.endsWith('archive/ocr-index.json') ? json({documents: [{sha256: sha, text: 'bulk text'}]}) : missing());
+  await assert.rejects(leakedIndex.fetchOcrArchiveMeta(sha), /contains source text/);
 }
 
 // Unreadable OCR remains an error, and a failed request can be retried.

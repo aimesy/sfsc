@@ -1747,13 +1747,13 @@ assert.match(pagesWorkflow, /node scripts\/test_build_attorney_judgment_profiles
   const { loadJudgmentCase, judgmentShardForCase } = await import('../assets/js/judgments.js');
   const manifest = { schema_version: 1, shard_pattern: 'shards/{shard}.json', hash_algorithm: 'sha256_first_byte' };
   const shard = await judgmentShardForCase('CGC24617294');
-  const workerUrl = `https://sfsc-data.amyc.us/master/data/judgments/shards/${shard}.json`;
+  const workerUrl = `https://sfsc-data.amyc.us/master/data/judgments/cases/CGC24617294.json`;
   const requests = [];
   const result = await loadJudgmentCase('CGC24617294', {
     fetchImpl: async (url) => {
       requests.push(url);
       if (url === './data/judgments/manifest.json') return Response.json(manifest);
-      assert.equal(url, workerUrl, 'default case panels must request the evidence shard from the data Worker');
+      assert.equal(url, workerUrl, 'default case panels must request only their case from the data Worker');
       return Response.json({ schema_version: 1, cases: {} });
     },
   });

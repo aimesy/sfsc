@@ -22,13 +22,15 @@
 // scripts/test_site_worker.mjs can run it under Node with a stub ASSETS
 // binding; worker.js, the Worker's main module, adds the DailyQuota class.
 
-import { addressKey, chargeDocument, durableCounters, hasSession, readSession, startSession } from "./gate.js";
+import { addressKey, chargeDocument, checkSessionAccess, durableCounters, hasSession, readSession, startSession } from "./gate.js";
+import { TENTATIVE_INTERNAL, TENTATIVE_RECORD, tentativeRecordKey, serveTentativeRecord } from "./tentative-record.js";
 
-// Must match run_worker_first in wrangler.toml (scripts/test_site_worker.mjs checks).
+// Data routes gated below; run_worker_first=true also checks escaped aliases.
 export const GATED_PATHS = ["/data/*", "/archive/*", "/judges.json"];
 export const GATED = /^\/(?:data|archive)\/|^\/judges\.json$/;
 // OCR remains in GitHub. Never serve an older uploaded copy from this host.
 export const OCR_PATH = /^\/(?:data|archive)\/ocr(?:[-/.]|$)/;
+export const BULK_PATH = /^\/data\/(?:tentatives-[^/]+\.parquet|(?:cases|parties|attorneys|calendar|payments|representation|estate|judgments)\.parquet)(?:\.gz)?$|^\/data\/judgments\/(?:shards|record-ranges)(?:\/|$)/;
 // What the home page (HOME_ORIGINS in wrangler.toml) reads: two data files and
 // the live counts table, which is public and needs the Worker only for CORS.
 export const HOME_PATHS = ["/data/manifest.json", "/data/case-table-stats.json", "/LIVE.md"];
@@ -67,6 +69,8 @@ export function isOpenPath(pathname) {
 // other data file (manifests, facets, profiles, parquet tables, judges.json)
 // is an index file and never counts.
 export function documentKey(pathname) {
+  const tentative = tentativeRecordKey(pathname);
+  if (tentative) return tentative;
   const m = /^\/archive\/cases\/(?:[A-Za-z0-9._-]+\/)*([A-Za-z0-9._-]+)\.json$/.exec(pathname)
     || /^\/data\/case-representation\/[A-Za-z0-9._-]+\/([A-Za-z0-9._-]+)\.json$/.exec(pathname);
   return m ? `case:${m[1].toUpperCase()}` : null;
@@ -197,6 +201,20 @@ async function dataAsset(request, env, url, home) {
 export async function handleSite(request, env, { counters, fetchImpl = fetch, now = Date.now(), log = (line) => console.log(line) } = {}) {
   const url = new URL(request.url);
   const method = request.method;
+  // Static assets normalize escaped paths. Reject data aliases before they
+  // can bypass the exact public routes or expose a private text asset.
+  let decoded = url.pathname;
+  const canonicalSlashes = decoded.replace(/\\/g, "/").replace(/\/+/g, "/");
+  if (canonicalSlashes !== decoded && isGated(canonicalSlashes)) return plain(404, "Not Found\n");
+  try {
+    for (let depth = 0; depth < 4; depth++) {
+      const next = decodeURIComponent(decoded);
+      if (next === decoded) break;
+      const normalized = next.replace(/\\/g, "/").replace(/\/+/g, "/");
+      if (isGated(normalized) || isGated(url.pathname)) return plain(404, "Not Found\n");
+      decoded = next;
+    }
+  } catch { return plain(404, "Not Found\n"); }
   const record = (fields) => log(JSON.stringify(fields));
   const cfg = { ...GATE, origins: allowedOrigins(env) };
 
@@ -230,6 +248,7 @@ export async function handleSite(request, env, { counters, fetchImpl = fetch, no
   const home = homeCaller(request, env, url.pathname);
   if (!home && !siteCaller(request, allowedOrigins(env))) return plain(403, "Forbidden\n");
   if (OCR_PATH.test(url.pathname)) return plain(404, "Not Found\n");
+  if (TENTATIVE_INTERNAL.test(url.pathname) || BULK_PATH.test(url.pathname)) return plain(404, "Not Found\n");
   if (method !== "GET" && method !== "HEAD") return plain(405, "Method not allowed\n", { Allow: "GET, HEAD" });
 
   const ip = request.headers.get("CF-Connecting-IP") || "unknown";
@@ -253,7 +272,13 @@ export async function handleSite(request, env, { counters, fetchImpl = fetch, no
     record({ kind: "site", document: Boolean(docKey), session: session.state, outcome: "no session" });
     return plain(401, `Open the viewer at ${GATE.viewer}; it checks your browser first.\n`, { ...cors, [GATE.sessionHeader]: session.state });
   }
-  const res = await dataAsset(request, env, url, home);
+  if (!open) {
+    const refused = await checkSessionAccess(env, {session, cors, cfg, counters, now});
+    if (refused) return refused;
+  }
+  const res = TENTATIVE_RECORD.test(url.pathname)
+    ? withHeaders(await serveTentativeRecord(request, env.ASSETS), home)
+    : await dataAsset(request, env, url, home);
   let outcome = open ? "open" : "index";
   // A docket the build does not hold is a 404 and never counts.
   if (docKey && counters && res.status !== 404) {
@@ -266,6 +291,7 @@ export async function handleSite(request, env, { counters, fetchImpl = fetch, no
   }
   record({ kind: "site", document: Boolean(docKey), session: session.state, outcome });
   res.headers.set(GATE.sessionHeader, session.state);
+  if (!open) res.headers.set("Cache-Control", "private, no-store");
   return res;
 }
 

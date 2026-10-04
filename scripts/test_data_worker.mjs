@@ -54,9 +54,9 @@ assert.deepEqual(RELEASE_REPOS, ["aimesy/sfsc-data", "aimesy/sfsc"]);
   assert.deepEqual(route(`/master/${CASE}`), { kind: "file", ref: "master", path: CASE });
   assert.deepEqual(route(`/${SHA}/archive/case-directory/manifest.json`), { kind: "file", ref: SHA, path: "archive/case-directory/manifest.json" });
   assert.deepEqual(route("/master/archive/cases-index.ndjson"), { kind: "file", ref: "master", path: "archive/cases-index.ndjson" });
-  assert.deepEqual(route("/master/archive/ocr-text-shards/ab.ndjson"), { kind: "file", ref: "master", path: "archive/ocr-text-shards/ab.ndjson" });
+  assert.equal(route("/master/archive/ocr-text-shards/ab.ndjson"), null);
   assert.deepEqual(route("/master/data/judgment-rankings/shard-001.json"), { kind: "file", ref: "master", path: "data/judgment-rankings/shard-001.json" });
-  assert.deepEqual(route("/master/data/judgments/shards/0a.json"), { kind: "file", ref: "master", path: "data/judgments/shards/0a.json" });
+  assert.equal(route("/master/data/judgments/shards/0a.json"), null);
   assert.deepEqual(route(`/history/${CASE}`), { kind: "history", path: CASE });
   assert.deepEqual(route("/ref"), { kind: "ref" });
   for (const bad of [
@@ -94,7 +94,7 @@ assert.deepEqual(RELEASE_REPOS, ["aimesy/sfsc-data", "aimesy/sfsc"]);
   assert.equal(viaReferer.res.status, 200);
   assert.equal(viaReferer.res.headers.get("Access-Control-Allow-Origin"), SITE);
 
-  const kept = await gateway("/master/data/x.json", { headers: { Origin: SITE }, reply: () => new Response("x", { headers: { Vary: "Accept-Encoding" } }) });
+  const kept = await gateway("/master/data/case-table-stats.json", { headers: { Origin: SITE }, reply: () => new Response("x", { headers: { Vary: "Accept-Encoding" } }) });
   assert.equal(kept.res.headers.get("Vary"), "Accept-Encoding, Origin");
 }
 
@@ -214,7 +214,7 @@ assert.deepEqual(RELEASE_REPOS, ["aimesy/sfsc-data", "aimesy/sfsc"]);
   const head = await release("/master/archive/cases-index.ndjson");
   assert.equal(head.res.headers.get("Cache-Control"), "public, max-age=300");
   assert.equal(head.res.headers.get("Content-Type"), "application/x-ndjson");
-  assert.equal((await release("/master/data/tags.parquet")).res.headers.get("Content-Type"), "application/vnd.apache.parquet");
+  assert.equal((await release("/master/data/tags.parquet")).res.status, 404);
 
   const missing = await release(`/master/${CASE}`, { upstream: () => new Response("404: Not Found", { status: 404 }) });
   assert.equal(missing.res.status, 404);
@@ -304,7 +304,7 @@ const TAGGED = `/aimesy/sfsc/releases/download/docs-2026-08-08/${NAME}`;
   const jsonName = `${"a".repeat(64)}.json`;
   const shardName = "ocr-text-00.ndjson";
   for (const repo of RELEASE_REPOS) {
-    for (const name of [jsonName, shardName]) {
+    for (const name of [jsonName]) {
       const path = `/${repo}/releases/download/ocr-2026-07-04/${name}`;
       assert.deepEqual(route(path), { kind: "asset", repo: REPO, tag: "ocr-2026-07-04", name });
       assert.equal((await gateway(path)).res.status, 403, "OCR requires an approved viewer origin");
@@ -330,6 +330,8 @@ const TAGGED = `/aimesy/sfsc/releases/download/docs-2026-08-08/${NAME}`;
   for (const bad of [
     `/aimesy/sfsc/releases/download/docs-1/${jsonName}`,
     "/aimesy/sfsc/releases/download/ocr-test/settings.json",
+    "/aimesy/sfsc/releases/download/ocr-test/ocr-text-00.ndjson",
+    "/aimesy/sfsc/releases/download/ocr-test/ocr-text-00.ndjson",
     "/aimesy/sfsc/releases/download/ocr-test/ocr-text-zz.ndjson",
     "/aimesy/sfsc/releases/download/ocr-test/ocr-text-000.ndjson",
     "/aimesy/sfsc/releases/download/ocr-test/ocr-text-00.json",

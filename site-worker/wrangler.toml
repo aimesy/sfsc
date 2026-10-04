@@ -14,15 +14,13 @@ workers_dev = false
 preview_urls = false
 routes = [{ pattern = "sfsc.amyc.us", custom_domain = true }]
 
-# No Workers Caching here: with caching on, every static asset request would
-# count against the account's daily request limit. Only the paths in
-# run_worker_first run the Worker and count; index.html and assets/ are free.
+# Every path reaches the Worker before assets. This also blocks escaped path
+# aliases to private ruling assets. The account uses Workers Paid.
 [assets]
 directory = "../_site"
 binding = "ASSETS"
-# GATED_PATHS in index.js, then LIVE.md (CORS for the home page) and
-# /session (the Turnstile check); scripts/test_site_worker.mjs checks.
-run_worker_first = ["/data/*", "/archive/*", "/judges.json", "/LIVE.md", "/session"]
+# All paths, including data, LIVE.md, /session, and encoded aliases.
+run_worker_first = true
 
 # Workers Logs (free plan: 200,000 events a day, kept 3 days). The Worker
 # logs each data request's session state and limit outcome, never an address.

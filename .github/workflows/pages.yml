@@ -56,7 +56,9 @@ jobs:
         with:
           node-version: '22'
       - name: Test the data Worker
-        run: node scripts/test_data_worker.mjs
+        run: |
+          node scripts/test_data_worker.mjs
+          node scripts/test_protected_records.mjs
       - name: Decide whether the Worker changed
         id: changed
         env:
@@ -220,6 +222,7 @@ jobs:
         run: |
           node scripts/check_viewer_static.mjs
           node scripts/test_viewer_ocr.mjs
+          node scripts/test_tentative_viewer.mjs
       - name: Test the site Worker and its asset preparation
         run: |
           node scripts/test_site_worker.mjs
@@ -917,6 +920,14 @@ jobs:
               f"{normalized_case_table_subset:,}"
           )
           PY
+
+      - name: Build protected tentative metadata and individual text access
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/test_build_tentative_access.py
+          node scripts/test_tentative_record.mjs
+          python3 scripts/build_tentative_access.py --data-root _site/data --html index.html
 
       - name: Trim raw compatibility indices from Pages artifact
         shell: bash

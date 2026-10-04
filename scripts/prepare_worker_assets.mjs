@@ -20,6 +20,7 @@ export const MAX_FILES = 20000;
 // The paths site-worker/index.js gates and can answer from a .gz copy.
 const GATED = /^(?:data|archive)\/|^judges\.json$/;
 export const OCR_PATH = /^(?:data|archive)\/ocr(?:[-/.]|$)/;
+export const BULK_PATH = /^data\/(?:tentatives-[^/]+\.parquet|(?:cases|parties|attorneys|calendar|payments|representation|estate|judgments)\.parquet)(?:\.gz)?$|^data\/judgments\/(?:shards|record-ranges)(?:\/|$)/;
 
 function walk(dir, root = dir, out = []) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -36,6 +37,10 @@ export async function prepareAssets(siteDir, { maxFileBytes = MAX_FILE_BYTES, ma
   for (const file of walk(siteDir)) {
     if (OCR_PATH.test(file.rel)) {
       problems.push(`${file.rel} is OCR data; the viewer must fetch it from GitHub through the data Worker`);
+      continue;
+    }
+    if (BULK_PATH.test(file.rel)) {
+      problems.push(`${file.rel} is source data; the viewer must fetch individual records through the data Worker`);
       continue;
     }
     if (file.size <= maxFileBytes) continue;

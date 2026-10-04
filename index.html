@@ -5742,9 +5742,9 @@
 </div>
 
 <div class="toolbar" id="toolbar" style="display:none">
-  <span class="chip" data-tip="Free-text search across case number, party names, ruling text, and motion caption. Wildcards: * matches any sequence (e.g. Smith*Jones), ? matches a single character.">
+  <span class="chip" data-tip="Search case number, party names, motion captions, and text of rulings opened this visit. Wildcards: * matches any sequence (e.g. Smith*Jones), ? matches a single character.">
     <label for="search">Search</label>
-    <input type="search" id="search" placeholder="case #, title, ruling…  (* and ? wildcards)">
+    <input type="search" id="search" placeholder="case #, title, opened text…">
   </span>
   <span class="chip" data-tip="Earliest hearing date to include.">
     <label for="date-from">From</label>
@@ -6342,6 +6342,53 @@ function csClearArchiveHash() {
 //             optional subtype fn]. A function-typed second slot lets
 // a single rule dispatch to multiple motion types (used by the
 // Compel-family rule, see compelMotionType).
+// The slim site's department tables carry metadata and exact derived labels.
+// Source text is requested for one ruling when its detail view opens.
+const TENTATIVE_META_PREFIX = '__SFSC_METADATA__';
+const tentativeTextCache = new Map();
+const tentativeTextPending = new Map();
+const tentativeExtrasByDept = new Map();
+let activeTentativeModal = '';
+function tentativeSummaryMeta(value) {
+  if (typeof value !== 'string' || !value.startsWith(TENTATIVE_META_PREFIX)) return null;
+  try { return JSON.parse(value.substring(TENTATIVE_META_PREFIX.length)); } catch { return null; }
+}
+function tentativeDisplayText(row) {
+  return tentativeSummaryMeta(row?.ruling) ? (row._contentError || 'Open this ruling to read its text.') : (row?.ruling || '');
+}
+function tentativeMotionCaption(row) {
+  const meta = tentativeSummaryMeta(row?.calendar_matter);
+  return meta?.motion ? [meta.motion.type, meta.motion.subtype].filter(Boolean).join(' / ') : (row?.calendar_matter || '');
+}
+async function loadTentativeText(row) {
+  if (!row || !tentativeSummaryMeta(row.ruling)) return row;
+  const key = String(row.row_hash || '');
+  if (tentativeTextCache.has(key)) { Object.assign(row, tentativeTextCache.get(key)); return row; }
+  if (!tentativeTextPending.has(key)) {
+    const promise = (async () => {
+      const res = await fetch(`./data/tentative-record/${encodeURIComponent(row.department)}/${encodeURIComponent(key)}.json`);
+      if (!res.ok) throw new Error((await res.text()).trim() || `Ruling text: HTTP ${res.status}`);
+      const record = await res.json();
+      if (record.row_hash !== key || String(record.department) !== String(row.department)) throw new Error('Ruling text does not match the selected record.');
+      tentativeTextCache.set(key, record);
+      let extras = tentativeExtrasByDept.get(String(row.department));
+      if (!extras) { extras = new Map(); tentativeExtrasByDept.set(String(row.department), extras); }
+      extras.set(key, { admin: record.ruling_admin || '', courtcall: record.ruling_courtcall || '' });
+      _extrasCache.set(String(row.department), Promise.resolve(extras));
+      // Text search can see text already opened during this visit. Department
+      // metadata never contains a source quotation or excerpt.
+      if (conn && loadedDepts.has(String(row.department))) {
+        const quote = value => "'" + String(value || '').replaceAll("'", "''") + "'";
+        await conn.query(`UPDATE ${tableNameFor(String(row.department))} SET ruling=${quote(record.ruling)}, case_title=${quote(record.case_title)}, calendar_matter=${quote(record.calendar_matter)} WHERE row_hash=${quote(key)}`);
+      }
+      return record;
+    })().finally(() => tentativeTextPending.delete(key));
+    tentativeTextPending.set(key, promise);
+  }
+  try { Object.assign(row, await tentativeTextPending.get(key)); row._contentError = ''; return row; }
+  catch (error) { row._contentError = error.message || String(error); throw error; }
+}
+
 const CIVIL_LAW_MOTION_RULES = [
   [t => /\banti[-\s]?slapp\b|\bccp\s*425\.16\b|\b425\.16\b|\bspecial\s+motion\s+to\s+strike\b/i.test(t),
     'Special Motion to Strike (CCP 425.16/Anti-SLAPP)'],
@@ -6958,6 +7005,8 @@ function stripJoinderFraming(cm) {
 }
 
 function classifyMotion(cm) {
+  const metadata = tentativeSummaryMeta(cm);
+  if (metadata?.motion) return metadata.motion;
   if (!cm) return { type: 'Miscellaneous', subtype: null };
   // Pre-strip joinder decoration so the underlying motion's vocabulary
   // drives the rule match. A bare "Joinder" with no underlying motion
@@ -7185,6 +7234,8 @@ function classifyOutcome(rulingText) {
 // don't re-classify on every render.
 const OUTCOME_CACHE = new Map();
 function lookupOutcome(rulingText) {
+  const metadata = tentativeSummaryMeta(rulingText);
+  if (metadata?.outcome) return metadata.outcome;
   if (!rulingText) return { outcome: 'Unknown', subtype: null };
   // Cache key: hash by ruling text length + first/last 60 chars (full text
   // can be 5KB+; this is enough collision resistance for our 50K rows).
@@ -7315,6 +7366,7 @@ function isAdminSentence(s) {
 const PROTEM_STIP_RE = /Pro\s*Tem\s+Judge\b[\s\S]*?has\s+issued\s+the\s+following\s+(?:tentative\s+)?ruling\s*:?\s*/i;
 
 function splitRuling(full, dept) {
+  if (tentativeSummaryMeta(full)) return { ruling: full, admin: '', courtcall: '' };
   if (!full) return { ruling: '', admin: '', courtcall: '' };
   full = full.replace(PROTEM_STIP_RE, '');
   // Split on sentence boundaries that are followed by a capital letter
@@ -7503,6 +7555,8 @@ const JS_DERIVED_SORT_COLS = new Set([
 // Words in the substantive ruling (form language already excised by
 // splitRuling). Used by the togglable "Words" column and its sort key.
 function substantiveWordCount(row) {
+  const metadata = tentativeSummaryMeta(row?.ruling);
+  if (metadata) return Number(metadata.words || 0);
   const t = splitRuling(row.ruling || '', row.department).ruling.trim();
   return t ? t.split(/\s+/).length : 0;
 }
@@ -7680,14 +7734,14 @@ const FILTER_COLS = [
   // text), see runQuery + outcomeFilterMatches.
   ['outcome',         'Outcome',          ['is', 'is not']],
   ['outcome_subtype', 'Outcome subtype',  ['is', 'is not', 'contains']],
-  ['ruling',          'Ruling text',      ['contains', 'does not contain']],
-  ['admin_notes',     'Admin notes',      ['contains', 'does not contain']],
+  ['ruling',          'Opened ruling text',      ['contains', 'does not contain']],
+  ['admin_notes',     'Opened admin notes',      ['contains', 'does not contain']],
   ['courtcall',       'Remote / CourtCall info', ['contains', 'does not contain']],
 ];
 const FILTER_COL_NAMES = new Set(FILTER_COLS.map(([name]) => name));
 
 // ─── Init / per-department lazy load ────────────────────────────────────────
-// The full parquet is now sliced per department (data/tentatives-<N>.parquet).
+// Browsing metadata is sliced per department (data/tentative-index-<N>.parquet).
 // On boot we register each loaded department as its own DuckDB table and
 // expose the union as a single `data` view so every existing query works
 // unchanged. The set of "auto-load" departments is persisted in localStorage
@@ -7826,7 +7880,7 @@ async function loadDept(dept, { persist = true } = {}) {
     const meta = manifest.departments.find(d => String(d.department) === String(dept));
     const sizeMb = meta ? (meta.size_bytes / 1e6).toFixed(1) : '?';
     stage?.start(`downloading (${sizeMb} MB)…`);
-    const url  = `./data/tentatives-${dept}.parquet`;
+    const url  = `./data/tentative-index-${dept}.parquet`;
     const buf  = await fetchWithProgress(url,
       (received, total) => {
         setDeptStatus(dept, 'downloading', { received, total: total || meta?.size_bytes || 0 });
@@ -8729,7 +8783,7 @@ function buildWhere() {
   if (judge) parts.push(`judge_canonical = '${escapeSql(judge)}'`);
   if (rawSearch) {
     const pattern = escapeSql(searchTermToIlike(rawSearch));
-    parts.push(`(case_number ILIKE '${pattern}' OR case_title ILIKE '${pattern}' OR ruling ILIKE '${pattern}' OR calendar_matter ILIKE '${pattern}')`);
+    parts.push(`(case_number ILIKE '${pattern}' OR case_title ILIKE '${pattern}' OR (ruling NOT LIKE '__SFSC_METADATA__%' AND ruling ILIKE '${pattern}') OR calendar_matter ILIKE '${pattern}')`);
   }
   if (mtype) {
     const cms = msub ? calendarMattersForSubtype(mtype, msub) : calendarMattersForType(mtype);
@@ -8931,8 +8985,10 @@ function filterToSql(f) {
       : `COALESCE(calendar_matter, '') IN (${list})`;
   }
   if (f.col === 'courtcall') {
-    // Approximation: if any CourtCall keyword appears in the full ruling.
-    const expr = `(ruling ILIKE '%CourtCall%' OR ruling ILIKE '%appear remotely%' OR ruling ILIKE '%Zoom%' OR ruling ILIKE '%sfsuperiorcourt.org%' OR ruling ILIKE '%videoconference%')`;
+    // The metadata flag comes from the same original ruling/notes split.
+    const openedRemote = [...tentativeExtrasByDept.values()].flatMap(rows => [...rows].filter(([, notes]) => notes.courtcall).map(([hash]) => hash));
+    const notesClause = openedRemote.length ? ` OR row_hash IN (${openedRemote.map(hash => `'${escapeSql(hash)}'`).join(',')})` : '';
+    const expr = `((ruling LIKE '__SFSC_METADATA__%' AND ruling LIKE '%"remote":true%') OR (ruling NOT LIKE '__SFSC_METADATA__%' AND (ruling ILIKE '%CourtCall%' OR ruling ILIKE '%appear remotely%' OR ruling ILIKE '%Zoom%' OR ruling ILIKE '%sfsuperiorcourt.org%' OR ruling ILIKE '%videoconference%'))${notesClause})`;
     return f.op === 'does not contain' ? `NOT ${expr}` : expr;
   }
   if (f.col === 'admin_notes') {
@@ -8943,15 +8999,20 @@ function filterToSql(f) {
     if (!ev) return null;
     const boundary = "ruling ILIKE '%Any part%who contest%tentative ruling%'";
     const hit      = `ruling ILIKE '%${ev}%'`;
-    return f.op === 'does not contain'
+    return `ruling NOT LIKE '__SFSC_METADATA__%' AND ` + (f.op === 'does not contain'
       ? `(NOT (${boundary}) OR NOT (${hit}))`
-      : `${boundary} AND ${hit}`;
+      : `${boundary} AND ${hit}`);
   }
   if (!v && f.op !== 'is' && f.op !== 'is not') return null;
   // The judge chip-filter and column filter both target the canonical
   // (JPT-collapsed) value, so the "+ Filter" judge rule has to as well —
   // otherwise typing "Judge Pro Tem" here would match nothing because no
   // raw judge value equals that exact string.
+  if (f.col === 'ruling') {
+    const ev = escapeSql(v);
+    const hit = `ruling ILIKE '%${ev}%'`;
+    return `ruling NOT LIKE '__SFSC_METADATA__%' AND ${f.op === 'does not contain' ? `NOT (${hit})` : hit}`;
+  }
   const col = f.col === 'judge' ? 'judge_canonical' : f.col;
   const ev = escapeSql(v);
   switch (f.op) {
@@ -9360,8 +9421,8 @@ function renderTentativeDossierDetailHtml(r, opts = {}) {
     + (r.case_number ? `<button type="button" class="btn" data-tentative-case-history>Case history</button>` : '')
     + `</div>`
     + `</div>`
-    + dossierSection('M', 'Motion', `<div class="dossier-motion">${esc(r.calendar_matter || m.type || '')}</div>`)
-    + dossierSection('1', 'Ruling', `<div class="dossier-ruling">${window.__sfscLinkifyCaseRefs ? window.__sfscLinkifyCaseRefs(esc(sp.ruling || ''), r.case_number) : esc(sp.ruling || '')}</div>`)
+    + dossierSection('M', 'Motion', `<div class="dossier-motion">${esc(tentativeSummaryMeta(r.calendar_matter) ? m.type : (r.calendar_matter || m.type || ''))}</div>`)
+    + dossierSection('1', 'Ruling', `<div class="dossier-ruling">${window.__sfscLinkifyCaseRefs ? window.__sfscLinkifyCaseRefs(esc(tentativeDisplayText(r)), r.case_number) : esc(tentativeDisplayText(r))}</div>`)
     + dossierSection('T', 'Tags', `<div class="dossier-tags is-loading" ${tagBoxAttr}>Loading tag sidecar...</div>`)
     + `<div class="dossier-foot">source: tentative row`
     + (r.row_hash ? ` &middot; row_hash ${esc(String(r.row_hash).slice(0, 12))}` : '')
@@ -9374,6 +9435,18 @@ function wireTentativeDossierDetail(root, r) {
   root.querySelector('[data-tentative-case-history]')?.addEventListener('click', () => openCaseHistory(r.case_number, r));
   const tagBox = root.querySelector('[data-dossier-tags]') || root.querySelector('#dossier-tags');
   renderDossierTagsInto(tagBox, r);
+  root.dataset.tentativeRowHash = String(r.row_hash || '');
+  if (tentativeSummaryMeta(r.ruling) && !r._contentError) {
+    loadTentativeText(r).then(() => {
+      if (!root.isConnected || root.dataset.tentativeRowHash !== String(r.row_hash || '')) return;
+      root.innerHTML = renderTentativeDossierDetailHtml(r);
+      wireTentativeDossierDetail(root, r);
+    }).catch(() => {
+      if (!root.isConnected || root.dataset.tentativeRowHash !== String(r.row_hash || '')) return;
+      const body = root.querySelector('.dossier-ruling');
+      if (body) { body.textContent = r._contentError; const retry = document.createElement('button'); retry.className = 'btn'; retry.textContent = 'Retry text'; retry.addEventListener('click', () => { r._contentError = ''; wireTentativeDossierDetail(root, r); }); body.append(document.createElement('br'), retry); }
+    });
+  }
 }
 
 function renderDossierDetail(r) {
@@ -9401,7 +9474,9 @@ document.addEventListener('sfsc:tentative-row-derived', (event) => {
   const o = lookupOutcome(sp.ruling);
   detail.derived = {
     motion: m,
-    split: sp,
+    split: { ...sp, ruling: tentativeSummaryMeta(row.ruling) ? 'Open this ruling to read its text.' : sp.ruling },
+    wordCount: substantiveWordCount(row),
+    caption: tentativeMotionCaption(row),
     outcome: o,
     outcomeClass: outcomeClass(o.outcome),
     officer: judicialOfficerType(row),
@@ -9514,7 +9589,7 @@ function renderTable(data) {
     const sub = m.subtype ? `<div class="mtype-sub">${esc(m.subtype)}</div>` : '';
     const sp = splitRuling(r.ruling, r.department);
     const o = lookupOutcome(sp.ruling);
-    const wcount = sp.ruling.trim() ? sp.ruling.trim().split(/\s+/).length : 0;
+    const wcount = tentativeSummaryMeta(r.ruling)?.words ?? (sp.ruling.trim() ? sp.ruling.trim().split(/\s+/).length : 0);
     const oSub = o.subtype ? `<div class="mtype-sub">${esc(o.subtype)}</div>` : '';
     const examiner = isExaminer(r);
     const jpt      = isJpt(r);
@@ -9545,7 +9620,7 @@ function renderTable(data) {
     // Category pill class — replaces spaces with hyphens so the CSS
     // class name is valid (e.g. "Real Estate" → mcat-Real-Estate).
     const catClass = `mcat-${cat.replace(/[^A-Za-z0-9]+/g, '-')}`;
-    const excerpt = esc(sp.ruling.trim().slice(0, 900));
+    const excerpt = esc(tentativeSummaryMeta(r.ruling) ? 'Open this ruling to read its text.' : sp.ruling.trim().slice(0, 900));
     const par = i % 2 ? 'rec-odd' : 'rec-even';
     return `<tr data-idx="${i}" data-row-hash="${esc(r.row_hash || '')}" data-case-number="${esc(r.case_number || '')}" class="rec-main ${par}">
       <td class="col-order">${orderArchiveButtonHtml(r, i)}</td>
@@ -9559,7 +9634,7 @@ function renderTable(data) {
       <td class="col-mcat"><span class="mcat-pill ${catClass}">${esc(cat)}</span></td>
       <td class="col-mtype"><span class="mtype-pill">${esc(m.type)}</span>${sub}</td>
       <td class="col-outcome"><span class="outcome-pill ${outcomeClass(o.outcome)}">${esc(o.outcome)}</span>${oSub}</td>
-      <td class="col-motion"><span class="motion-caption">${esc(r.calendar_matter)}</span></td>
+      <td class="col-motion"><span class="motion-caption">${esc(tentativeMotionCaption(r))}</span></td>
       <td class="col-judge">${judgeCell}</td>
       <td class="col-is-examiner">${esc(officer)}</td>
       <td class="col-words">${wcount.toLocaleString()}</td>
@@ -10325,7 +10400,7 @@ $('export-btn').addEventListener('click', async () => {
                 'calendar_matter','motion_category','motion_type','motion_subtype',
                 'outcome','outcome_subtype',
                 'judge','judge_subtype','officer_type',
-                'ruling','admin_notes','courtcall'];
+                'word_count'];
   const lines = [cols.join(',')];
   for (const r of all) {
     if (!outcomeFilterMatches(r)) continue;
@@ -10336,13 +10411,13 @@ $('export-btn').addEventListener('click', async () => {
     const rec = {
       department: r.department, case_number: r.case_number, case_title: r.case_title,
       court_date: r.court_date, hearing_time: r.hearing_time,
-      calendar_matter: r.calendar_matter,
+      calendar_matter: tentativeMotionCaption(r),
       motion_category: rowCategory(r),
       motion_type: m.type, motion_subtype: m.subtype || '',
       outcome: o.outcome, outcome_subtype: o.subtype || '',
       judge: r.judge, judge_subtype: r.judge_subtype || '',
       officer_type: judicialOfficerType(r),
-      ruling: sp.ruling, admin_notes: sp.admin, courtcall: sp.courtcall,
+      word_count: substantiveWordCount(r),
     };
     lines.push(cols.map(c => csvCell(rec[c])).join(','));
   }
@@ -10937,7 +11012,29 @@ async function findNextHearing(r) {
   return null;
 }
 
-function openModal(r) {
+async function openModal(r) {
+  if (!r) return;
+  const key = String(r.row_hash || '');
+  activeTentativeModal = key;
+  $('modal-title').textContent = displayCaseTitle(r.case_title || r.case_number || '');
+  $('modal-ruling').textContent = tentativeSummaryMeta(r.ruling) ? 'Fetching ruling text...' : '';
+  $('modal-admin-details').classList.remove('is-available');
+  $('modal-cc-details').classList.remove('is-available');
+  $('modal-tags-details').classList.remove('is-available');
+  $('modal-news-details').classList.remove('is-available');
+  $('overlay').classList.add('open');
+  try {
+    await loadTentativeText(r);
+    if (activeTentativeModal === key && $('overlay').classList.contains('open')) renderTentativeModal(r);
+  } catch {
+    if (activeTentativeModal !== key || !$('overlay').classList.contains('open')) return;
+    $('modal-ruling').textContent = r._contentError;
+    const retry = document.createElement('button'); retry.className = 'btn'; retry.textContent = 'Retry text';
+    retry.addEventListener('click', () => openModal(r));
+    $('modal-ruling').append(document.createElement('br'), retry);
+  }
+}
+function renderTentativeModal(r) {
   $('modal-title').textContent = displayCaseTitle(r.case_title ?? '');
   const m = lookupMotion(r.department, r.calendar_matter);
   const sp = splitRuling(r.ruling, r.department);
@@ -11012,8 +11109,7 @@ function openModal(r) {
   }
   $('modal-motion').textContent = r.calendar_matter ?? '';
   $('modal-ruling').textContent = sp.ruling;
-  // Admin / CourtCall live in a sidecar parquet that's only fetched
-  // when the user expands one of the collapsibles below the ruling.
+  // Admin / CourtCall arrive with this individual metered ruling.
   // Falls back to whatever splitRuling extracted from the ruling text
   // itself when the dataset hasn't been re-ingested with the split
   // columns yet.
@@ -11031,43 +11127,8 @@ function openModal(r) {
 // the boot await — see the comment block there for why.
 
 async function loadExtrasForDept(dept) {
-  if (!dept) return new Map();
-  if (_extrasMissing.has(dept)) return new Map();
-  if (_extrasCache.has(dept)) return _extrasCache.get(dept);
-  const promise = (async () => {
-    const url = `./data/tentatives-${dept}-extras.parquet`;
-    const res = await fetch(url, { cache: 'no-cache' });
-    if (!res.ok) {
-      // Older datasets may not have an extras file. Mark and return
-      // empty — the UI then gracefully shows "no admin / no
-      // courtcall" rather than spinning.
-      _extrasMissing.add(dept);
-      return new Map();
-    }
-    const buf  = new Uint8Array(await res.arrayBuffer());
-    const fname = `dept-${dept}-extras.parquet`;
-    await db.registerFileBuffer(fname, buf);
-    const tbl = `extras_${dept}`;
-    await conn.query(`CREATE OR REPLACE TABLE ${tbl} AS SELECT * FROM '${fname}'`);
-    const rs  = (await conn.query(
-      `SELECT row_hash, ruling_admin, ruling_courtcall FROM ${tbl}`)).toArray();
-    const map = new Map();
-    for (const r of rs) {
-      map.set(r.row_hash, {
-        admin:     r.ruling_admin     || '',
-        courtcall: r.ruling_courtcall || '',
-      });
-    }
-    return map;
-  })();
-  _extrasCache.set(dept, promise);
-  // If the fetch fails outright, drop the cache so a subsequent
-  // modal-open retries instead of replaying the rejection.
-  promise.catch(err => {
-    console.error('extras fetch failed', err);
-    _extrasCache.delete(dept);
-  });
-  return promise;
+  // Only extras from already opened, metered individual rulings are retained.
+  return tentativeExtrasByDept.get(String(dept)) || new Map();
 }
 
 // Lazy-load the all-department Tier-1 tags parquet (data/tags.parquet) on
@@ -11426,7 +11487,7 @@ function populateBugReport(r, m, o, sp) {
     `&body=${encodeURIComponent(body)}`;
   $('modal-report').href = url;
 }
-function closeModal() { $('overlay').classList.remove('open'); }
+function closeModal() { activeTentativeModal = ''; $('overlay').classList.remove('open'); }
 $('modal-close').addEventListener('click', closeModal);
 $('overlay').addEventListener('click', e => { if (e.target.id === 'overlay') closeModal(); });
 
@@ -11489,7 +11550,7 @@ async function openCaseHistory(caseNumber, currentRow) {
     const o  = lookupOutcome(sp.ruling);
     const isCurrent = currentHash && r.row_hash === currentHash;
     const judgeMain = r.judge_canonical || r.judge || '';
-    const motionLine = esc(r.calendar_matter || m.type || '');
+    const motionLine = esc(tentativeMotionCaption(r) || m.type || '');
     return `<div class="ch-row${isCurrent ? ' ch-current' : ''}" data-idx="${i}" `
          + `title="${isCurrent ? 'This is the ruling you came from. ' : ''}Click to open this ruling">`
          +   `<div class="ch-date">${esc(r.court_date || '')}</div>`
@@ -11554,7 +11615,7 @@ async function openJudgeHistory(judge) {
     const sp = splitRuling(r.ruling, r.department);
     const o  = lookupOutcome(sp.ruling);
     const caseLine = esc(displayCaseTitle(r.case_title || r.case_number || ''));
-    const motionLine = esc(r.calendar_matter || m.type || '');
+    const motionLine = esc(tentativeMotionCaption(r) || m.type || '');
     return `<div class="ch-row" data-idx="${i}" title="Click to open this ruling">`
          +   `<div class="ch-date">${esc(r.court_date || '')}</div>`
          +   `<div class="ch-dept">Dept ${esc(r.department || '')}</div>`
@@ -16888,7 +16949,7 @@ import {
 
   function ocrReleaseAssetUrl(value) {
     const source = String(value || '').trim();
-    const suffix = /^(aimesy\/(?:sfsc-data|sfsc))\/releases\/download\/(ocr-[A-Za-z0-9._-]{1,96})\/([0-9a-f]{64}\.json|ocr-text-[0-9a-f]{2}\.ndjson)$/;
+    const suffix = /^(aimesy\/(?:sfsc-data|sfsc))\/releases\/download\/(ocr-[A-Za-z0-9._-]{1,96})\/([0-9a-f]{64}\.json)$/;
     let path = '';
     if (source.startsWith('https://github.com/')) path = source.slice('https://github.com/'.length);
     else if (source.startsWith(DATA_WORKER_ROOT)) path = source.slice(DATA_WORKER_ROOT.length);
@@ -16944,20 +17005,13 @@ import {
           failures.push(`${url}: ${error?.message || String(error)}`);
         }
       }
+      const recordUrl = `${DATA_RAW_BASE}data/ocr-records/${sha}.json`;
       try {
-        return attachPdf(await fetchOcrTextShardSidecar(sha), `archive/ocr-text-shards/${sha.slice(0, 2)}.ndjson`);
+        const response = await fetch(recordUrl, { cache: 'no-cache' });
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        return attachPdf(validateOcrSidecar(await response.json(), sha), recordUrl);
       } catch (error) {
-        failures.push(`raw OCR shard: ${error?.message || String(error)}`);
-      }
-      if (archiveMeta?._text_shard_url) {
-        try {
-          return attachPdf(await fetchOcrReleaseShardSidecar(sha, archiveMeta), `release OCR shard ${archiveMeta._text_shard_key}`);
-        } catch (error) {
-          failures.push(`release OCR shard: ${error?.message || String(error)}`);
-        }
-      }
-      if (archiveMeta && typeof archiveMeta.text === 'string') {
-        return attachPdf(validateOcrSidecar(archiveMeta, sha), 'archive/ocr-index.json');
+        failures.push(`OCR record: ${error?.message || String(error)}`);
       }
       throw new Error(failures.join('; ') || 'OCR sidecar unavailable');
     })();
@@ -16974,14 +17028,8 @@ import {
   window.__sfscFetchOcrSidecar = fetchOcrSidecar;
 
   let ocrArchiveIndexPromise = null;
-  const ocrTextShardCache = new Map();
-  const ocrReleaseShardCache = new Map();
   function ocrIndexUrls() {
     return DATA_RAW_BASES.map((base) => `${base}archive/ocr-index.json`);
-  }
-  function ocrTextShardUrls(prefix) {
-    if (!/^[a-f0-9]{2}$/.test(String(prefix || ''))) throw new Error('invalid OCR shard prefix');
-    return DATA_RAW_BASES.map((base) => `${base}archive/ocr-text-shards/${prefix}.ndjson`);
   }
   async function loadOcrArchiveIndex() {
     if (ocrArchiveIndexPromise) return ocrArchiveIndexPromise;
@@ -16993,40 +17041,13 @@ import {
           if (!res.ok) throw new Error('HTTP ' + res.status);
           const data = await res.json();
           if (!Array.isArray(data?.documents)) throw new Error('invalid OCR index documents');
-          const releaseShards = data?.text_shards && typeof data.text_shards === 'object' && !Array.isArray(data.text_shards)
-            ? data.text_shards : {};
           const bySha = new Map();
-          const shardMembers = new Map();
           for (const row of data.documents) {
             const sha = String(row?.sha256 || '').trim().toLowerCase();
             if (!/^[a-f0-9]{64}$/.test(sha)) throw new Error('invalid OCR index sha256');
             if (bySha.has(sha)) throw new Error('duplicate OCR index sha256');
-            const reference = String(row?.plain_text_ref || '').trim();
-            const referenceKey = reference.startsWith('release-shard:') ? reference.slice('release-shard:'.length) : '';
-            const shardKey = String(row?.text_shard || referenceKey).trim();
-            if (referenceKey && shardKey !== referenceKey) throw new Error('conflicting OCR shard references');
-            if (!shardKey) {
-              bySha.set(sha, row);
-              continue;
-            }
-            if (!/^[^/\s]+\/[0-9a-f]{2}$/.test(shardKey)) throw new Error('invalid OCR shard key');
-            const metadata = releaseShards[shardKey];
-            const shardUrl = ocrReleaseAssetUrl(metadata?.url);
-            if (!metadata || !shardUrl.endsWith('.ndjson')) throw new Error('invalid OCR release shard URL');
-            if (!Number.isSafeInteger(metadata.bytes) || metadata.bytes < 0
-              || !Number.isSafeInteger(metadata.record_count) || metadata.record_count < 0
-              || !/^[a-f0-9]{64}$/.test(String(metadata.sha256 || '').toLowerCase())) {
-              throw new Error('missing or invalid OCR release shard integrity metadata');
-            }
-            if (!shardMembers.has(shardKey)) shardMembers.set(shardKey, new Set());
-            shardMembers.get(shardKey).add(sha);
-            bySha.set(sha, {
-              ...row,
-              _text_shard_key: shardKey,
-              _text_shard_url: shardUrl,
-              _text_shard_metadata: metadata,
-              _text_shard_members: shardMembers.get(shardKey),
-            });
+            if (Object.hasOwn(row, 'text')) throw new Error('OCR browse index contains source text');
+            bySha.set(sha, row);
           }
           return bySha;
         } catch (error) {
@@ -17056,91 +17077,6 @@ import {
       if (digest !== expected) throw new Error('OCR asset sha256 mismatch');
     }
     return bytes;
-  }
-  async function parseOcrShard(response, metadata = null, expectedMembers = null) {
-    const bytes = await readVerifiedOcrBytes(response, metadata);
-    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-    const bySha = new Map();
-    for (const line of text.split(/\n/)) {
-      if (!line.trim()) continue;
-      let row;
-      try { row = JSON.parse(line); }
-      catch { throw new Error('invalid OCR shard JSON'); }
-      const sha = String(row?.sha256 || '').trim().toLowerCase();
-      if (!/^[a-f0-9]{64}$/.test(sha)) throw new Error('invalid OCR shard record sha256');
-      if (bySha.has(sha)) throw new Error('duplicate OCR shard record');
-      bySha.set(sha, validateOcrSidecar(row, sha));
-    }
-    if (metadata?.record_count != null && (!Number.isSafeInteger(metadata.record_count) || metadata.record_count !== bySha.size)) {
-      throw new Error('OCR shard record count mismatch');
-    }
-    if (expectedMembers && (bySha.size !== expectedMembers.size || [...expectedMembers].some((sha) => !bySha.has(sha)))) {
-      throw new Error('OCR shard index membership mismatch');
-    }
-    return bySha;
-  }
-
-  async function fetchOcrTextShard(prefix) {
-    const clean = String(prefix || '').trim().toLowerCase();
-    if (!/^[a-f0-9]{2}$/.test(clean)) throw new Error('invalid OCR shard prefix');
-    if (ocrTextShardCache.has(clean)) return ocrTextShardCache.get(clean);
-    const promise = (async () => {
-      const failures = [];
-      for (const url of ocrTextShardUrls(clean)) {
-        try {
-          const res = await fetch(url, { cache: 'no-cache' });
-          if (!res.ok) throw new Error('HTTP ' + res.status);
-          return await parseOcrShard(res);
-        } catch (error) {
-          failures.push(`${url}: ${error?.message || String(error)}`);
-        }
-      }
-      throw new Error(failures.join('; ') || 'OCR text shard unavailable');
-    })();
-    ocrTextShardCache.set(clean, promise);
-    try { return await promise; }
-    catch (error) { ocrTextShardCache.delete(clean); throw error; }
-  }
-  async function fetchOcrTextShardSidecar(sha) {
-    const clean = String(sha || '').trim().toLowerCase();
-    if (!/^[a-f0-9]{64}$/.test(clean)) throw new Error('invalid sha256');
-    const shard = await fetchOcrTextShard(clean.slice(0, 2));
-    const row = shard.get(clean);
-    if (!row) throw new Error('sha not present in OCR text shard');
-    return { ...row, _source_path: `archive/ocr-text-shards/${clean.slice(0, 2)}.ndjson` };
-  }
-  async function fetchOcrReleaseShard(url, metadata = null, expectedMembers = null) {
-    const clean = ocrReleaseAssetUrl(url);
-    if (!clean.endsWith('.ndjson')) throw new Error('invalid OCR release shard URL');
-    if (!metadata || !Number.isSafeInteger(metadata.bytes) || metadata.bytes < 0
-      || !Number.isSafeInteger(metadata.record_count) || metadata.record_count < 0
-      || !/^[a-f0-9]{64}$/.test(String(metadata.sha256 || '').toLowerCase())) {
-      throw new Error('missing or invalid OCR release shard integrity metadata');
-    }
-    const cacheKey = JSON.stringify([clean, metadata?.sha256, metadata?.bytes, metadata?.record_count]);
-    if (ocrReleaseShardCache.has(cacheKey)) return ocrReleaseShardCache.get(cacheKey);
-    const promise = (async () => {
-      const res = await fetch(clean, { cache: 'force-cache' });
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      return parseOcrShard(res, metadata, expectedMembers);
-    })();
-    ocrReleaseShardCache.set(cacheKey, promise);
-    try {
-      const shard = await promise;
-      ocrReleaseShardCache.set(cacheKey, shard);
-      return shard;
-    } catch (error) {
-      ocrReleaseShardCache.delete(cacheKey);
-      throw error;
-    }
-  }
-  async function fetchOcrReleaseShardSidecar(sha, archiveMeta) {
-    const clean = String(sha || '').trim().toLowerCase();
-    if (!/^[a-f0-9]{64}$/.test(clean)) throw new Error('invalid sha256');
-    const shard = await fetchOcrReleaseShard(archiveMeta?._text_shard_url, archiveMeta?._text_shard_metadata, archiveMeta?._text_shard_members);
-    const row = shard.get(clean);
-    if (!row) throw new Error('sha not present in OCR release shard');
-    return { ...row, _source_path: `release OCR shard ${archiveMeta?._text_shard_key || clean.slice(0, 2)}` };
   }
   window.__sfscFetchOcrArchiveMeta = fetchOcrArchiveMeta;
 
@@ -26863,7 +26799,7 @@ import {
         + `<div class="dossier-row-date">${esc(row.court_date || '')}<br>D${esc(row.department || '')}</div>`
         + `<div>`
         + `<div class="dossier-row-title">${esc(motionLabel)}</div>`
-        + `<div class="dossier-row-motion">${esc(o.outcome || '')}${row.hearing_time ? ' &middot; ' + esc(row.hearing_time) : ''} &middot; ${esc(short(row.calendar_matter || sp.ruling || '', 110))}</div>`
+        + `<div class="dossier-row-motion">${esc(o.outcome || '')}${row.hearing_time ? ' &middot; ' + esc(row.hearing_time) : ''} &middot; ${esc(short(derived.caption || sp.ruling || '', 110))}</div>`
         + `</div></div>`;
     }).join('');
     const detailHtml = caseTentativeDetailHtml(selected, { showCaseTitle: false });
@@ -26883,7 +26819,7 @@ import {
       const mSub = m.subtype ? `<div class="mtype-sub">${esc(m.subtype)}</div>` : '';
       const cat = derived.category;
       const catClass = `mcat-${String(cat).replace(/[^A-Za-z0-9]+/g, '-')}`;
-      const words = sp.ruling.trim() ? sp.ruling.trim().split(/\s+/).length : 0;
+      const words = derived.wordCount ?? (sp.ruling.trim() ? sp.ruling.trim().split(/\s+/).length : 0);
       return `<tr data-cs-tentative-idx="${esc(index)}" data-row-hash="${esc(row.row_hash || '')}" data-case-number="${esc(row.case_number || '')}">`
         + `<td class="col-dept">${esc(row.department || '')}</td>`
         + `<td class="col-date">${esc(row.court_date || '')}</td>`
@@ -26891,7 +26827,7 @@ import {
         + `<td class="col-mcat"><span class="mcat-pill ${esc(catClass)}">${esc(cat)}</span></td>`
         + `<td class="col-mtype"><span class="mtype-pill">${esc(m.type || '')}</span>${mSub}</td>`
         + `<td class="col-outcome"><span class="outcome-pill ${derived.outcomeClass}">${esc(o.outcome || '')}</span>${oSub}</td>`
-        + `<td class="col-motion">${esc(row.calendar_matter || '')}</td>`
+        + `<td class="col-motion">${esc(derived.caption || '')}</td>`
         + `<td class="col-judge">${esc(row.judge_canonical || row.judge || '')}${row.judge_subtype ? `<div class="mtype-sub">${esc(row.judge_subtype)}</div>` : ''}</td>`
         + `<td class="col-is-examiner">${esc(derived.officer)}</td>`
         + `<td class="col-ruling">${esc(sp.ruling.slice(0, 180))}</td>`

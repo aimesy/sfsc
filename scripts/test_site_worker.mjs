@@ -224,11 +224,9 @@ async function site(path, { method = "GET", headers = {}, e = env() } = {}) {
 // the site is the only allowed origin, no Workers Caching, and the custom domain.
 {
   const toml = readFileSync(new URL("../site-worker/wrangler.toml", import.meta.url), "utf8");
-  const rwf = /^run_worker_first = (\[.*\])$/m.exec(toml)?.[1];
-  assert.ok(rwf, "run_worker_first must be one array on one line");
-  assert.deepEqual(JSON.parse(rwf), [...GATED_PATHS, "/LIVE.md", "/session"]);
+  assert.match(toml, /^run_worker_first = true$/m, 'every static path must reach the Worker, including escaped private asset aliases');
+  assert.deepEqual(GATED_PATHS, ['/data/*', '/archive/*', '/judges.json']);
   assert.match(toml, /^main = "worker\.js"$/m, "worker.js adds the DailyQuota class to index.js");
-  for (const p of HOME_PATHS) assert.ok(isGated(p) || JSON.parse(rwf).includes(p), `${p} must run the Worker`);
   for (const p of GATED_PATHS) assert.equal(isGated(p.replace("*", "x.json")), true, p);
   assert.match(toml, /^directory = "\.\.\/_site"$/m);
   assert.match(toml, /^binding = "ASSETS"$/m);
@@ -236,11 +234,13 @@ async function site(path, { method = "GET", headers = {}, e = env() } = {}) {
   assert.match(toml, /^ALLOWED_ORIGINS = "https:\/\/sfsc\.amyc\.us"$/m);
   assert.match(toml, /^HOME_ORIGINS = "https:\/\/amyc\.us"$/m);
   assert.match(toml, /pattern = "sfsc\.amyc\.us", custom_domain = true/);
-  assert.doesNotMatch(toml, /^\[cache\]/m, "Workers Caching would make every static asset request count");
-  assert.match(toml, /period = 60/, "RETRY_AFTER_SECONDS assumes a 60 second period");
+  assert.doesNotMatch(toml, /^\[cache\]/m);
+  assert.match(toml, /period = 60/);
   const dataToml = readFileSync(new URL("../worker/wrangler.toml", import.meta.url), "utf8");
   const ns = (src) => /namespace_id = "(\d+)"/.exec(src)?.[1];
   assert.notEqual(ns(toml), ns(dataToml), "the two Workers need separate rate limit namespaces");
+  assert.match(dataToml, /^REQUIRE_SESSION = "true"$/m);
+  assert.match(toml, /^REQUIRE_SESSION = "true"$/m);
 }
 
 // Documents: each case's docket and its parties and counsel file, one key per

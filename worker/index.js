@@ -18,7 +18,7 @@ export class Release extends WorkerEntrypoint {
       if (res.status === 404) return null;
       return res.ok ? res.json() : undefined;
     };
-    return handleRelease(request, this.env, fetch, lookup);
+    return handleRelease(request, this.env, fetch, lookup, (req) => this.ctx.exports.Release.fetch(req));
   }
 }
 
