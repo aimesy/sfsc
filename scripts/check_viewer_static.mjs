@@ -2014,4 +2014,43 @@ return renderEntityMatchPages;`,
     'exactly one page of matches is the whole result, with no "+"');
 }
 
+// When the indexed service reports how many cases match in all, the first
+// page states that exact total; an absent or inconsistent total is ignored.
+{
+  const apiStart = html.indexOf('  async function searchCaseDirectoryApi(opts = {}) {');
+  const apiEnd = html.indexOf('\n\n  async function loadBrowseIndex()', apiStart);
+  assert.notEqual(apiStart, -1, 'indexed case search client should exist');
+  assert.notEqual(apiEnd, -1, 'indexed case search client should have a stable boundary');
+  const searchWith = (payload) => new Function(
+    'CASE_SEARCH_API',
+    'CASE_SEARCH_RESULT_LIMIT',
+    'caseSearchApiCache',
+    'looksLikeCaseNumberQuery',
+    'normalizeCaseNumberInput',
+    'fetch',
+    `${html.slice(apiStart, apiEnd)}
+return searchCaseDirectoryApi;`,
+  )(
+    'https://search.test/v1/cases',
+    300,
+    new Map(),
+    () => false,
+    normalizeCaseNumberInput,
+    async () => ({ ok: true, json: async () => payload }),
+  )({ q: 'CGC' });
+  const twoRows = [{ case_number: 'CGC26000002' }, { case_number: 'CGC26000001' }];
+  assert.equal((await searchWith({ rows: twoRows, capped: true, total: 440685 })).total, 440685,
+    'a reported total should reach the viewer');
+  assert.equal((await searchWith({ rows: twoRows, capped: true })).total, null,
+    'a service without totals should leave the total unknown');
+  assert.equal((await searchWith({ rows: twoRows, capped: true, total: 1 })).total, null,
+    'a total smaller than the rows returned should be ignored');
+  assert.equal((await searchWith({ rows: twoRows, capped: true, total: '9' })).total, null,
+    'a non-integer total should be ignored');
+  assert.match(html, /renderDirectRows\(direct\.rows, description \|\| 'in the compact directory', \{ more, total: direct\.total \}\)/,
+    'plain case searches should pass the service total to the paged summary');
+  assert.match(html, /const renderDirectRows = [\s\S]*?total: paging\.total \?\? null,/,
+    'direct-row rendering should forward a known total');
+}
+
 console.log('viewer static checks passed');

@@ -16622,9 +16622,15 @@ import {
         if (!response.ok) throw new Error('HTTP ' + response.status);
         const payload = await response.json();
         if (!Array.isArray(payload?.rows)) throw new Error('invalid search response');
+        // `total`, when the service sends it, counts every match, not just
+        // the rows in this answer; an absent or inconsistent value is ignored.
+        const total = Number.isInteger(payload.total) && payload.total >= payload.rows.length
+          ? payload.total
+          : null;
         return {
           rows: payload.rows,
           capped: !!payload.capped,
+          total,
           elapsedMs: Number(payload.elapsed_ms) || 0,
         };
       } finally {
@@ -30392,6 +30398,7 @@ import {
         description,
         more: paging.more || null,
         unreachable: !!paging.unreachable,
+        total: paging.total ?? null,
       });
     };
 
@@ -30431,7 +30438,7 @@ import {
       }
       if (!searchCurrent()) return;
       const description = `${q ? `matching ${qLabel}` : ''}${q && hasYear ? ', ' : ''}${hasYear ? yearLabel : ''}`.trim();
-      renderDirectRows(direct.rows, description || 'in the compact directory', { more });
+      renderDirectRows(direct.rows, description || 'in the compact directory', { more, total: direct.total });
       return;
     }
 
