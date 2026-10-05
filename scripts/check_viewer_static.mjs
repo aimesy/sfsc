@@ -1016,7 +1016,7 @@ assert.equal(entityCountLabels.entityProfileCountText('litigants', 1), '1 litiga
 assert.equal(entityCountLabels.entityProfileCountText('firms', 1234), '1,234 firm profiles');
 assert.match(html, /function entityDirectoryGroupCountText\(kind, group, useCategories\)[\s\S]*?entityRowCountText\(kind, group\?\.entity_count\)/,
   'published entity bands should use count-aware singular/plural labels');
-assert.match(html, /function renderEntityGroupedRows\(root, kind, rows\)[\s\S]*?entityRowCountText\(kind, group\.rows\.length\)/,
+assert.match(html, /function renderEntityGroupedRows\(root, kind, rows, opts = \{\}\)[\s\S]*?entityRowCountText\(kind, group\.rows\.length\)/,
   'hydrated entity groups should use count-aware singular/plural labels');
 
 assert.match(html, /function renderLitigantDirectoryBrowse\(opts = \{\}\)[\s\S]*?visibleRows = entityFilteredRows\('litigants', rows\)[\s\S]*?entityProfileCountText\('litigants', visibleRows\.length\)/,
@@ -1125,13 +1125,13 @@ assert.match(html, /const key = kind === 'firms' \? 'firm_categories' : 'case_ca
 assert.match(html, /Government - Joint Powers Authorities[\s\S]*?Government - Other Government/,
   'Firms category browse should include JPA, federal, and catch-all government buckets');
 
-assert.match(html, /function searchEntityProfileRows\(kind, rawQuery\)[\s\S]*?loadAllEntityCaseCountBandRows\(kind\)[\s\S]*?renderEntityResults\('attorneys', matches,/,
+assert.match(html, /function searchEntityProfileRows\(kind, rawQuery\)[\s\S]*?loadAllEntityCaseCountBandRows\(kind\)[\s\S]*?renderEntityMatchPages\(matches,[\s\S]*?renderEntityResults\('attorneys', page,/,
   'attorney search should filter profile-directory rows and render profile links, not counsel case-filter facets');
 
 assert.doesNotMatch(html, /if \(scope === 'attorneys'\)[\s\S]*?renderEntityFacetSearch\('attorneys'/,
   'attorney search should not route through compact counsel facets that open case-filter results');
 
-assert.match(html, /if \(!entityDateRangeActive\(\) && \(kind === 'attorneys' \|\| kind === 'litigants' \|\| kind === 'judges'\)\)[\s\S]*?loadAllEntityCaseCountBandRows\(kind\)[\s\S]*?renderLitigantResults\(matches,/,
+assert.match(html, /if \(!entityDateRangeActive\(\) && \(kind === 'attorneys' \|\| kind === 'litigants' \|\| kind === 'judges'\)\)[\s\S]*?loadAllEntityCaseCountBandRows\(kind\)[\s\S]*?renderEntityMatchPages\(matches,[\s\S]*?renderLitigantResults\(page,/,
   'litigant search should use thin profile-directory rows only outside date-window sorting and render profile links, not party case-filter facets');
 
 assert.doesNotMatch(html, /if \(scope === 'litigants'\)[\s\S]*?renderEntityFacetSearch\('litigants'/,
@@ -1771,6 +1771,247 @@ assert.match(pagesWorkflow, /node scripts\/test_build_attorney_judgment_profiles
     'https://example.test/judgments/manifest.json',
     `https://example.test/judgments/shards/${shard}.json`,
   ], 'explicit alternate publication layouts must remain supported');
+}
+
+// Case searches page past the indexed service's per-call cap instead of
+// stopping at it. The fake service mirrors the real one: matches ordered by
+// filing year (newest first) with unknown-year rows last, no offset, year_max
+// not excluding unknown-year rows, year_min excluding them.
+{
+  const continuationStart = html.indexOf('  // ── Case-search continuations.');
+  const continuationEnd = html.indexOf('\n\n  // Full-record clause scan', continuationStart);
+  assert.notEqual(continuationStart, -1, 'case-search continuations should exist');
+  assert.notEqual(continuationEnd, -1, 'case-search continuations should have a stable boundary');
+  const pageCap = 3;
+  const universe = [
+    ...['CGC26000005', 'CGC26000004', 'CGC26000003', 'CGC26000002', 'CGC26000001'].map((cn) => ({ case_number: cn, year: '2026' })),
+    { case_number: 'CUD25000002', year: '2025' },
+    { case_number: 'CUD25000001', year: '2025' },
+    { case_number: 'PES20000001', year: '2020' },
+    ...['CRI90000004', 'CRI90000003', 'CRI90000002', 'CRI90000001'].map((cn) => ({ case_number: cn, year: 'unknown' })),
+  ];
+  const known = (row) => row.year !== 'unknown';
+  const inBounds = (row, yearMin, yearMax) => (!known(row)
+    ? yearMin == null
+    : (yearMin == null || Number(row.year) >= yearMin) && (yearMax == null || Number(row.year) <= yearMax));
+  const apiCalls = [];
+  const directoryCalls = [];
+  const fakeApi = async ({ yearMin = null, yearMax = null }) => {
+    apiCalls.push({ yearMin, yearMax });
+    const ordered = universe.filter((row) => inBounds(row, yearMin, yearMax)).sort((a, b) =>
+      (known(b) - known(a)) || (Number(b.year) - Number(a.year)) || b.case_number.localeCompare(a.case_number));
+    return { rows: ordered.slice(0, pageCap), capped: ordered.length > pageCap };
+  };
+  const fakeDirectory = async ({ yearMin = null, yearMax = null, unknownYearOnly = false, excludedCaseNumbers = null, limit }) => {
+    directoryCalls.push({ yearMin, yearMax, unknownYearOnly });
+    const rows = universe.filter((row) => {
+      if (excludedCaseNumbers?.has(row.case_number)) return false;
+      if (unknownYearOnly) return !known(row);
+      if (!known(row)) return yearMin == null && yearMax == null;
+      return inBounds(row, yearMin, yearMax);
+    });
+    return { rows: rows.slice(0, limit), capped: rows.length > limit };
+  };
+  const continuations = new Function(
+    'CASE_SEARCH_RESULT_LIMIT',
+    'caseDirectoryYearFromCase',
+    'searchCaseDirectoryApi',
+    'filterCaseDirectory',
+    'resolveDirectoryRows',
+    `${html.slice(continuationStart, continuationEnd)}
+return { takeUnseenCaseRows, caseSearchApiResumeBucket, indexedCaseSearchContinuation, directoryCaseSearchContinuation, caseNumberListContinuation };`,
+  )(
+    pageCap,
+    () => '',
+    fakeApi,
+    fakeDirectory,
+    async (numbers) => numbers.map((cn) => ({ case_number: cn, keep: !cn.endsWith('2') })),
+  );
+  assert.equal(continuations.caseSearchApiResumeBucket([{ year: '2026' }, { year: '2019' }]), 2019);
+  assert.equal(continuations.caseSearchApiResumeBucket([{ year: '2026' }, { year: 'unknown' }]), 'unknown');
+
+  const drain = async (opts) => {
+    const first = await fakeApi(opts);
+    const seen = new Set(first.rows.map((row) => row.case_number));
+    const loaded = first.rows.map((row) => row.case_number);
+    const more = continuations.indexedCaseSearchContinuation({ q: 'x', ...opts, rows: first.rows });
+    for (let page = 0; page < 20; page += 1) {
+      const result = await more(seen, pageCap);
+      assert.ok(result.rows.length <= pageCap + pageCap, 'a page should stay near the requested size');
+      loaded.push(...result.rows.map((row) => row.case_number));
+      if (result.done) return loaded;
+    }
+    assert.fail('the indexed continuation should finish');
+  };
+  const everyCase = universe.map((row) => row.case_number).sort();
+  const unbounded = await drain({});
+  assert.deepEqual([...unbounded].sort(), everyCase,
+    'paging an indexed search should reach every match, including years and unknown-year rows past one answer');
+  assert.equal(new Set(unbounded).size, unbounded.length, 'paging should never repeat a case');
+  assert.ok(directoryCalls.some((call) => call.yearMin === 2026 && call.yearMax === 2026),
+    'a year with more matches than one answer should be read from that year\'s directory shards');
+  assert.ok(directoryCalls.some((call) => call.unknownYearOnly),
+    'unknown-year matches past one answer should be read from unknown-year directory shards');
+  assert.ok(apiCalls.every((call) => call.yearMax == null || call.yearMax <= 2026),
+    'each later indexed call should resume at or below the year already reached');
+
+  assert.deepEqual(
+    (await drain({ yearMin: 2021 })).sort(),
+    universe.filter((row) => known(row) && Number(row.year) >= 2021).map((row) => row.case_number).sort(),
+    'a lower year bound should end the walk at that year and skip unknown-year rows',
+  );
+  assert.deepEqual(
+    (await drain({ yearMax: 2025 })).sort(),
+    universe.filter((row) => !known(row) || Number(row.year) <= 2025).map((row) => row.case_number).sort(),
+    'an upper year bound should keep the service\'s unknown-year rows',
+  );
+  const uncapped = await continuations.indexedCaseSearchContinuation({ q: 'x', rows: [] })(new Set(), pageCap);
+  assert.deepEqual(uncapped, { rows: [], done: true }, 'a continuation with nothing past the first answer should finish at once');
+
+  const directorySeen = new Set(['CGC26000005']);
+  const directoryPage = await continuations.directoryCaseSearchContinuation({
+    yearMin: 2026,
+    yearMax: 2026,
+    excludedCaseNumbers: new Set(['CGC26000004']),
+  })(directorySeen, 2);
+  assert.deepEqual(directoryPage.rows.map((row) => row.case_number), ['CGC26000003', 'CGC26000002'],
+    'directory paging should skip both the facet exclusions and the cases already shown');
+  assert.equal(directoryPage.done, false);
+  assert.ok(directorySeen.has('CGC26000002'), 'returned cases should join the seen set');
+
+  const listSeen = new Set(['A1']);
+  const listPages = continuations.caseNumberListContinuation(['A1', 'A2', 'A3', 'A4', 'A5'], (row) => row.keep);
+  const listFirst = await listPages(listSeen, 2);
+  assert.deepEqual(listFirst.rows.map((row) => row.case_number), ['A3', 'A4', 'A5'],
+    'number-list paging should skip seen numbers and rows the filter rejects');
+  assert.equal(listFirst.done, true);
+}
+
+// The paged renderer states exact totals when every match is known and never
+// presents one page of a larger result as the whole result.
+{
+  const pagedStart = html.indexOf('  // Shows a page of case-search matches and pages in the rest on request.');
+  const pagedEnd = html.indexOf('\n\n  // Resolve a list of case numbers to display rows', pagedStart);
+  assert.notEqual(pagedStart, -1, 'paged case renderer should exist');
+  assert.notEqual(pagedEnd, -1, 'paged case renderer should have a stable boundary');
+  const continuationStart = html.indexOf('  function takeUnseenCaseRows(rows, seen, out) {');
+  const continuationEnd = html.indexOf('\n\n  // The indexed service answers', continuationStart);
+  const fakeNode = () => {
+    const node = {
+      children: [],
+      listeners: {},
+      isConnected: true,
+      appendChild(child) { node.children.push(child); return child; },
+      querySelector(selector) { return selector === 'button' ? node.children.find((child) => child.tag === 'button') || null : null; },
+      addEventListener(type, fn) { node.listeners[type] = fn; },
+    };
+    return node;
+  };
+  const renders = [];
+  const fakeBody = { scrollTop: 0, querySelectorAll: () => [] };
+  const makePaged = new Function(
+    'CASE_SEARCH_RESULT_LIMIT',
+    'bodyEl',
+    'el',
+    'esc',
+    'renderCaseResults',
+    `let activeSearchSeq = 1;
+${html.slice(continuationStart, continuationEnd)}
+${html.slice(pagedStart, pagedEnd)}
+return renderPagedCaseResults;`,
+  );
+  const renderPagedCaseResults = makePaged(
+    2,
+    fakeBody,
+    (tag, cls, text) => Object.assign(fakeNode(), { tag, cls, text }),
+    (text) => text,
+    (rows, countMsg, opts) => {
+      renders.forEach((render) => { if (render.opts.footer) render.opts.footer.isConnected = false; });
+      renders.push({ rows: rows.map((row) => row.case_number), countMsg, opts });
+    },
+  );
+  const rows = (...numbers) => numbers.map((case_number) => ({ case_number }));
+  const lastRender = () => renders[renders.length - 1];
+  const footerButton = () => lastRender().opts.footer.children.find((child) => child.tag === 'button');
+
+  renderPagedCaseResults({ rows: rows('C1', 'C2'), description: 'matching "x"' });
+  assert.equal(lastRender().countMsg, '2 cases matching "x".');
+  assert.equal(lastRender().opts.partial, false, 'a complete result should show plain group counts');
+  assert.equal(footerButton(), undefined);
+
+  renderPagedCaseResults({ rows: rows('C1', 'C2', 'C3'), description: 'matching "x"' });
+  assert.equal(lastRender().countMsg, 'Showing 2 of 3 cases matching "x".',
+    'matches in hand beyond one page should be counted exactly');
+  assert.equal(lastRender().opts.partial, true, 'group counts should say they show only part of the result');
+  assert.equal(footerButton().text, 'Load 1 more');
+  await footerButton().listeners.click();
+  assert.deepEqual(lastRender().rows, ['C1', 'C2', 'C3']);
+  assert.equal(lastRender().countMsg, '3 cases matching "x".');
+
+  let calls = 0;
+  renderPagedCaseResults({
+    rows: rows('C1', 'C2'),
+    description: 'matching "CGC"',
+    more: async (seen, want) => {
+      calls += 1;
+      const next = calls === 1 ? rows('C3', 'C4') : rows('C5');
+      next.forEach((row) => seen.add(row.case_number));
+      return { rows: next, done: calls > 1 };
+    },
+  });
+  assert.equal(lastRender().countMsg, 'Showing 2 cases matching "CGC"; more cases match.',
+    'a capped result with an unknown total must not read as complete');
+  assert.equal(footerButton().text, 'Load up to 2 more');
+  await footerButton().listeners.click();
+  assert.deepEqual(lastRender().rows, ['C1', 'C2', 'C3', 'C4']);
+  assert.equal(lastRender().countMsg, 'Showing 4 cases matching "CGC"; more cases match.');
+  await footerButton().listeners.click();
+  assert.deepEqual(lastRender().rows, ['C1', 'C2', 'C3', 'C4', 'C5']);
+  assert.equal(lastRender().countMsg, '5 cases matching "CGC".', 'an exhausted result should give its exact count');
+  assert.equal(footerButton(), undefined);
+
+  renderPagedCaseResults({ rows: rows('C1', 'C2'), description: 'matching "x"', unreachable: true });
+  assert.match(lastRender().countMsg, /^Showing 2 cases matching "x"; more cases match\. Add a case number/,
+    'matches past a candidate cap should be acknowledged with a way to reach them');
+
+  renderPagedCaseResults({ rows: rows('C1', 'C2'), description: 'associated with Y', total: 9, more: async () => ({ rows: [], done: true }) });
+  assert.equal(lastRender().countMsg, 'Showing 2 of 9 cases associated with Y.');
+}
+
+// Entity searches keep every ranked match: the summary gives the exact count
+// and further pages show on request.
+{
+  const entityPagesStart = html.indexOf('  // Entity searches rank every match.');
+  const entityPagesEnd = html.indexOf('\n\n  function entityShardCount(shard)', entityPagesStart);
+  assert.notEqual(entityPagesStart, -1, 'entity match pager should exist');
+  assert.notEqual(entityPagesEnd, -1, 'entity match pager should have a stable boundary');
+  const renderEntityMatchPages = new Function(
+    'ENTITY_DIRECTORY_RESULT_LIMIT',
+    'bodyEl',
+    'el',
+    'esc',
+    `${html.slice(entityPagesStart, entityPagesEnd)}
+return renderEntityMatchPages;`,
+  )(
+    2,
+    { scrollTop: 0, querySelectorAll: () => [] },
+    (tag, cls, text) => ({ tag, cls, text, listeners: {}, addEventListener(type, fn) { this.listeners[type] = fn; } }),
+    (text) => text,
+  );
+  const pages = [];
+  const describe = (n) => `${n} attorney profile${n === 1 ? '' : 's'} matching "smith"`;
+  renderEntityMatchPages(['a', 'b', 'c'], describe, (page, countMsg, opts) => pages.push({ page, countMsg, footer: opts.footer }));
+  assert.deepEqual(pages[0].page, ['a', 'b']);
+  assert.equal(pages[0].countMsg, 'Showing the first 2 of 3 attorney profiles matching "smith".',
+    'a long entity result should state its exact total, not a capped count');
+  assert.equal(pages[0].footer.text, 'Show 1 more match');
+  pages[0].footer.listeners.click();
+  assert.deepEqual(pages[1].page, ['a', 'b', 'c']);
+  assert.equal(pages[1].countMsg, '3 attorney profiles matching "smith".');
+  assert.equal(pages[1].footer, null);
+  renderEntityMatchPages(['a', 'b'], describe, (page, countMsg, opts) => pages.push({ page, countMsg, footer: opts.footer }));
+  assert.equal(pages[2].countMsg, '2 attorney profiles matching "smith".',
+    'exactly one page of matches is the whole result, with no "+"');
 }
 
 console.log('viewer static checks passed');

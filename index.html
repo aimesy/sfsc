@@ -3808,6 +3808,7 @@
     }
     .cs-profile-lazy-more[hidden] { display: none; }
     .cs-profile-lazy-more:hover { background: var(--selected-bg); }
+    .cs-profile-lazy-more:disabled { cursor: progress; color: var(--ink-3); background: var(--paper-2); }
     .cs-profile-scrollbox.is-compact {
       max-height: 96px;
     }
@@ -16512,6 +16513,7 @@ import {
     const join = opts.join === 'or' ? 'or' : 'and';
     const yearMin = opts.yearMin != null ? Number(opts.yearMin) : null;
     const yearMax = opts.yearMax != null ? Number(opts.yearMax) : null;
+    const unknownYearOnly = opts.unknownYearOnly === true;
     const excludedCaseNumbers = opts.excludedCaseNumbers instanceof Set
       ? opts.excludedCaseNumbers
       : null;
@@ -16553,6 +16555,7 @@ import {
       }
       years = years.filter((entry) => {
         const year = Number(entry.year);
+        if (unknownYearOnly) return !Number.isFinite(year);
         if (yearMin != null && (!Number.isFinite(year) || year < yearMin)) return false;
         if (yearMax != null && (!Number.isFinite(year) || year > yearMax)) return false;
         return true;
@@ -20248,7 +20251,8 @@ import {
     return wrap;
   }
 
-  function renderEntityGroupedRows(root, kind, rows) {
+  // opts.groupState: band label -> open, kept across a "show more" re-render.
+  function renderEntityGroupedRows(root, kind, rows, opts = {}) {
     const visibleRows = entityFilteredRows(kind, rows);
     const useCategoryGroups = false;
     const groups = entityCountBandGroups(visibleRows, kind);
@@ -20259,7 +20263,9 @@ import {
     const openGroups = groups.length === 1 || visibleRows.length <= 40;
     for (const group of groups) {
       const details = el('details', 'cs-prefix-group');
-      if (openGroups) details.open = true;
+      details.dataset.entityGroup = group.label;
+      const priorOpen = opts.groupState?.get(group.label);
+      details.open = typeof priorOpen === 'boolean' ? priorOpen : openGroups;
       const totalMatters = entityGroupMatterCount(kind, group, group.rows, useCategoryGroups);
       const members = group.rows.flatMap(entitySelectableCaseNumbers);
       const summary = el('summary', 'cs-prefix-head',
@@ -20428,21 +20434,62 @@ import {
     return true;
   }
 
-  function renderEntityCountBands(kind, rows, countMsg) {
+  // opts.footer: a node placed after the bands (the match pager);
+  // opts.groupState: see renderEntityGroupedRows.
+  function renderEntityCountBands(kind, rows, countMsg, opts = {}) {
     resetViewWork({ cancelSearch: false, cancelProfileDocs: true });
     bodyEl.innerHTML = '';
     if (countMsg) bodyEl.appendChild(el('p', 'cs-count', esc(countMsg)));
     const controls = renderEntityControls(kind, () => {
       if (entityDateRangeActive() && (rows || []).some((row) => row?._entity_count_band_row)) runSearch();
-      else renderEntityCountBands(kind, rows, countMsg);
+      else renderEntityCountBands(kind, rows, countMsg, { footer: opts.footer });
     });
     if (controls) bodyEl.appendChild(controls);
     const displayRows = entityFilteredRows(kind, rows);
     if (!displayRows.length) {
       bodyEl.appendChild(el('div', 'cs-hint', `No matching ${entityRowNoun(kind)}.`));
+      if (opts.footer) bodyEl.appendChild(opts.footer);
       return;
     }
-    renderEntityGroupedRows(bodyEl, kind, displayRows);
+    renderEntityGroupedRows(bodyEl, kind, displayRows, opts);
+    if (opts.footer) bodyEl.appendChild(opts.footer);
+  }
+
+  // Entity searches rank every match. Show the first page with the exact
+  // match count and page in the rest; describe(n) names n matches, e.g.
+  // '12 attorney profiles matching "smith"'.
+  function renderEntityMatchPages(matches, describe, renderPage) {
+    const all = Array.isArray(matches) ? matches : [];
+    const pageSize = ENTITY_DIRECTORY_RESULT_LIMIT;
+    let limit = pageSize;
+    let rendered = false;
+    const render = () => {
+      const groupState = new Map();
+      const scrollTop = bodyEl.scrollTop;
+      if (rendered) {
+        bodyEl.querySelectorAll('details[data-entity-group]').forEach((details) => {
+          groupState.set(details.dataset.entityGroup, details.open);
+        });
+      }
+      const page = all.slice(0, limit);
+      const remaining = all.length - page.length;
+      let footer = null;
+      if (remaining > 0) {
+        const next = Math.min(pageSize, remaining);
+        footer = el('button', 'cs-profile-lazy-more', esc(`Show ${next.toLocaleString()} more match${next === 1 ? '' : 'es'}`));
+        footer.type = 'button';
+        footer.addEventListener('click', () => {
+          limit += pageSize;
+          render();
+        });
+      }
+      renderPage(page, remaining > 0
+        ? `Showing the first ${page.length.toLocaleString()} of ${describe(all.length)}.`
+        : `${describe(all.length)}.`, { footer, groupState });
+      if (rendered) bodyEl.scrollTop = scrollTop;
+      rendered = true;
+    };
+    render();
   }
 
   function entityShardCount(shard) {
@@ -20802,16 +20849,25 @@ import {
     renderCaseResults(casesIndex, `Browsing all ${casesIndex.length} archived docket${casesIndex.length === 1 ? '' : 's'} (newest first).`);
   }
 
-  function renderCaseResults(rows, countMsg) {
+  // opts.partial: more matches exist than `rows`, so group counts say "shown".
+  // opts.groupState: prefix / prefix|year group keys -> open, kept across a
+  // re-render. opts.footer: a node placed after the groups (the pager).
+  function renderCaseResults(rows, countMsg, opts = {}) {
     resetViewWork({ cancelSearch: false, cancelProfileDocs: true });
     rows = sortCaseSearchRows(rows);
     bodyEl.innerHTML = '';
     if (countMsg) bodyEl.appendChild(el('p', 'cs-count', esc(countMsg) + caseStateLegendHtml()));
     if (!rows.length) {
       bodyEl.appendChild(el('div', 'cs-hint', 'No matching cases.'));
+      if (opts.footer) bodyEl.appendChild(opts.footer);
       csUpdateSelectionUi();
       return;
     }
+    const groupCount = (n) => casePlural(n) + (opts.partial ? ' shown' : '');
+    const groupOpen = (key, fallback) => {
+      const prior = opts.groupState?.get(key);
+      return typeof prior === 'boolean' ? prior : fallback;
+    };
     // Results nest into two levels of inline collapsibles: level 1 = raw
     // case-number prefix (CGC/CUD/PES/etc.; prefixes are surfaced
     // verbatim, not mapped to human meaning), level 2 = filing year. Each
@@ -20841,10 +20897,11 @@ import {
     for (const p of prefixes) {
       const pItems = prefixGroups.get(p);
       const pDetails = el('details', 'cs-prefix-group');
-      if (openPrefixes) pDetails.open = true;
+      pDetails.dataset.caseGroup = p;
+      pDetails.open = groupOpen(p, openPrefixes);
       const pSummary = el('summary', 'cs-prefix-head',
         `<span class="cs-prefix-tag">(${esc(p)})</span>`
-        + `<span class="cs-prefix-count">${casePlural(pItems.length)}</span>`);
+        + `<span class="cs-prefix-count">${groupCount(pItems.length)}</span>`);
       pSummary.insertBefore(
         makeGroupPick('Select all (' + p + ') cases', selectableCaseNumbers(pItems)),
         pSummary.firstChild);
@@ -20870,11 +20927,12 @@ import {
       for (const yKey of years) {
         const yItems = yearGroups.get(yKey);
         const yDetails = el('details', 'cs-year-group');
-        if (openYears) yDetails.open = true;
+        yDetails.dataset.caseGroup = `${p}|${yKey}`;
+        yDetails.open = groupOpen(yDetails.dataset.caseGroup, openYears);
         const yLabel = yKey === 'unknown' ? 'unknown year' : yKey;
         const ySummary = el('summary', 'cs-year-head',
           `<span class="cs-year-tag">${esc(yLabel)}</span>`
-          + `<span class="cs-year-count">${casePlural(yItems.length)}</span>`);
+          + `<span class="cs-year-count">${groupCount(yItems.length)}</span>`);
         ySummary.insertBefore(
           makeGroupPick('Select all ' + yLabel + ' cases', selectableCaseNumbers(yItems)),
           ySummary.firstChild);
@@ -20888,7 +20946,94 @@ import {
       }
       bodyEl.appendChild(pDetails);
     }
+    if (opts.footer) bodyEl.appendChild(opts.footer);
     csUpdateSelectionUi();
+  }
+
+  // Shows a page of case-search matches and pages in the rest on request.
+  // `rows` are the matches in hand (any beyond one page wait in a buffer);
+  // `more` is a continuation (see "Case-search continuations") for matches
+  // beyond them; `total`, when known, is the exact match count; `unreachable`
+  // says some matches lie past every continuation (a candidate cap). The
+  // summary never presents a page as the whole result.
+  function renderPagedCaseResults({ rows, description, more = null, total = null, unreachable = false }) {
+    const pageSize = CASE_SEARCH_RESULT_LIMIT;
+    const seen = new Set();
+    const buffer = takeUnseenCaseRows(rows, seen, []);
+    const shown = buffer.splice(0, pageSize);
+    const searchSeq = activeSearchSeq;
+    let moreDone = !more;
+    let loading = false;
+    let loadError = '';
+    let footer = null;
+    const stillCurrent = () => !!footer?.isConnected && searchSeq === activeSearchSeq;
+    const exactTotal = () => {
+      if (moreDone && !unreachable) return shown.length + buffer.length;
+      return Number.isFinite(total) ? total : null;
+    };
+    const canLoad = () => buffer.length > 0 || !moreDone;
+    const partial = () => canLoad() || unreachable;
+    const cases = (n) => `${n.toLocaleString()} case${n === 1 ? '' : 's'}`;
+    const summary = () => {
+      const n = shown.length;
+      const all = exactTotal();
+      if (!partial()) return `${cases(n)} ${description}.`;
+      if (all != null) return `Showing ${n.toLocaleString()} of ${cases(all)} ${description}.`;
+      if (canLoad()) return `Showing ${cases(n)} ${description}; more cases match.`;
+      return `Showing ${cases(n)} ${description}; more cases match. Add a case number, case title, filing year, or filter to reach the rest.`;
+    };
+    const buttonLabel = () => {
+      const all = exactTotal();
+      const next = all != null ? Math.min(pageSize, all - shown.length) : 0;
+      return next > 0 ? `Load ${next.toLocaleString()} more` : `Load up to ${pageSize.toLocaleString()} more`;
+    };
+    const render = () => {
+      // A re-render keeps the reader's open groups and place; the first render
+      // must not inherit them from whatever the panel showed before.
+      const rerender = !!footer;
+      const groupState = new Map();
+      if (rerender) {
+        bodyEl.querySelectorAll('details[data-case-group]').forEach((details) => {
+          groupState.set(details.dataset.caseGroup, details.open);
+        });
+      }
+      const scrollTop = bodyEl.scrollTop;
+      footer = el('div', 'cs-case-more');
+      if (loadError) footer.appendChild(el('div', 'cs-error', esc(`Could not load more cases: ${loadError}.`)));
+      if (canLoad()) {
+        const button = el('button', 'cs-profile-lazy-more', esc(buttonLabel()));
+        button.type = 'button';
+        button.addEventListener('click', loadMore);
+        footer.appendChild(button);
+      }
+      renderCaseResults(shown, summary(), { partial: partial(), groupState, footer });
+      if (rerender) bodyEl.scrollTop = scrollTop;
+    };
+    async function loadMore() {
+      if (loading || !stillCurrent()) return;
+      loading = true;
+      loadError = '';
+      const button = footer.querySelector('button');
+      if (button) {
+        button.disabled = true;
+        button.textContent = 'Loading more cases…';
+      }
+      try {
+        if (buffer.length < pageSize && !moreDone) {
+          const result = await more(seen, pageSize - buffer.length, stillCurrent);
+          if (result?.cancelled || !stillCurrent()) return;
+          buffer.push(...(result?.rows || []));
+          if (result?.done) moreDone = true;
+        }
+        shown.push(...buffer.splice(0, pageSize));
+      } catch (e) {
+        loadError = e?.message || String(e);
+      } finally {
+        loading = false;
+      }
+      if (stillCurrent()) render();
+    }
+    render();
   }
 
   // Resolve a list of case numbers to display rows for the shared-list view.
@@ -20956,7 +21101,7 @@ import {
     renderCaseResults(rows, 'Shared selection — ' + caseRowsSummary(rows) + '. Mark rows to refine, then re-share.');
   }
 
-  function renderLitigantResults(rows, countMsg) {
+  function renderLitigantResults(rows, countMsg, opts = {}) {
     currentCaseRecord = null;
     currentLitigantRecord = null;
     currentAttorneyRecord = null;
@@ -20964,7 +21109,7 @@ import {
     currentJudgeRecord = null;
     setCaseChrome('Litigants',
       `${(litigants?.length || litigantsManifestCount() || entityCaseCountBandTotal('litigants') || 0).toLocaleString()} litigant records`, false);
-    renderEntityCountBands('litigants', rows || [], countMsg);
+    renderEntityCountBands('litigants', rows || [], countMsg, opts);
   }
 
   function caseRepresentationPrefix(caseNumber) {
@@ -21161,7 +21306,7 @@ import {
     const displayCaseNumbers = allCaseNumbers.slice(0, CASE_SEARCH_RESULT_LIMIT);
     const rows = await resolveDirectoryRows(displayCaseNumbers);
     if (!stillCurrent()) return true;
-    const capped = allCaseNumbers.length > displayCaseNumbers.length;
+    const remainingCaseNumbers = allCaseNumbers.slice(displayCaseNumbers.length);
     setCaseChrome('Litigant cases',
       `${allCaseNumbers.length.toLocaleString()} associated case${allCaseNumbers.length === 1 ? '' : 's'}`, false);
     searchEl.value = '';
@@ -21169,8 +21314,12 @@ import {
     if (caseFilterPanel) caseFilterPanel.hidden = true;
     caseFilterBtn?.classList.remove('active');
     renderCaseSearchFilterPanel();
-    renderCaseResults(rows,
-      `${displayCaseNumbers.length.toLocaleString()}${capped ? '+' : ''} case${allCaseNumbers.length === 1 ? '' : 's'} associated with ${match?.label || clean}.`);
+    renderPagedCaseResults({
+      rows,
+      description: `associated with ${match?.label || clean}`,
+      more: remainingCaseNumbers.length ? caseNumberListContinuation(remainingCaseNumbers) : null,
+      total: new Set(allCaseNumbers.map((caseNumber) => String(caseNumber ?? '').trim()).filter(Boolean)).size,
+    });
     return true;
   }
 
@@ -28724,7 +28873,7 @@ import {
     csUpdateSelectionUi();
   }
 
-  function renderEntityResults(kind, rows, countMsg) {
+  function renderEntityResults(kind, rows, countMsg, opts = {}) {
     resetViewWork({ cancelSearch: false, cancelProfileDocs: true });
     currentCaseRecord = null;
     currentLitigantRecord = null;
@@ -28736,7 +28885,7 @@ import {
     const total = entityProfiles?.[kind]?.length || entityProfileManifestCount(kind) || entityCaseCountBandTotal(kind) || 0;
     setCaseChrome(label, `${total.toLocaleString()} ${profileLabel}`, false);
     if (kind === 'attorneys' || kind === 'firms' || kind === 'litigants' || kind === 'judges') {
-      renderEntityCountBands(kind, kind === 'judges' ? decorateJudgeProfileRows(rows || []) : (rows || []), countMsg);
+      renderEntityCountBands(kind, kind === 'judges' ? decorateJudgeProfileRows(rows || []) : (rows || []), countMsg, opts);
       return;
     }
     bodyEl.innerHTML = '';
@@ -29624,8 +29773,7 @@ import {
     const norm = cfg.normalize(text);
     return facetItems(field)
       .filter((item) => item.label.toLowerCase().includes(needle) || (norm && item.norm.includes(norm)))
-      .sort((a, b) => (b.count - a.count) || a.label.localeCompare(b.label))
-      .slice(0, ENTITY_DIRECTORY_RESULT_LIMIT);
+      .sort((a, b) => (b.count - a.count) || a.label.localeCompare(b.label));
   }
 
   function entityProfileDirectoryMatch(kind, record, rawQuery) {
@@ -29665,31 +29813,28 @@ import {
     return !!compactNeedle && profileKey(values.join(' ')).includes(compactNeedle);
   }
 
+  // Every match, ranked; callers page the display (renderEntityMatchPages).
   async function searchEntityProfileRows(kind, rawQuery) {
     if (entityDateRangeActive() && (kind === 'attorneys' || kind === 'firms' || kind === 'litigants' || kind === 'judges')) {
       const loaded = await loadEntityRowsForDateRange(kind);
       const rows = (loaded.rows || []).filter((row) => entityProfileDirectoryMatch(kind, row, rawQuery));
-      return rankedEntityRows(entityFilteredRows(kind, rows), kind)
-        .slice(0, ENTITY_DIRECTORY_RESULT_LIMIT);
+      return rankedEntityRows(entityFilteredRows(kind, rows), kind);
     }
     if (!entityDateRangeActive() && (kind === 'attorneys' || kind === 'litigants' || kind === 'judges')) {
       const bandRows = await loadAllEntityCaseCountBandRows(kind);
       if (Array.isArray(bandRows) && bandRows.length) {
         const rows = bandRows.filter((row) => entityProfileDirectoryMatch(kind, row, rawQuery));
-        return rankedEntityRows(entityFilteredRows(kind, rows), kind)
-          .slice(0, ENTITY_DIRECTORY_RESULT_LIMIT);
+        return rankedEntityRows(entityFilteredRows(kind, rows), kind);
       }
     }
     if (kind === 'litigants') {
       await loadLitigants();
       const rows = (litigants || []).filter((row) => entityProfileDirectoryMatch(kind, row, rawQuery));
-      return rankedEntityRows(entityFilteredRows(kind, rows), kind)
-        .slice(0, ENTITY_DIRECTORY_RESULT_LIMIT);
+      return rankedEntityRows(entityFilteredRows(kind, rows), kind);
     }
     await loadEntityProfileKind(kind);
     const rows = entityProfiles?.[kind] || [];
-    return rankedEntityRows(entityFilteredRows(kind, rows.filter((row) => entityProfileDirectoryMatch(kind, row, rawQuery))), kind)
-      .slice(0, ENTITY_DIRECTORY_RESULT_LIMIT);
+    return rankedEntityRows(entityFilteredRows(kind, rows.filter((row) => entityProfileDirectoryMatch(kind, row, rawQuery))), kind);
   }
 
   function openEntityFacetCases(kind, item) {
@@ -29722,31 +29867,48 @@ import {
     const label = entityScopeLabel(kind);
     const total = facetItems(field).length;
     const resultNoun = matches.length === 1 ? cfg.singular : cfg.plural;
+    const matchText = `recurring ${resultNoun} matching "${String(rawQuery || '').trim()}"`;
     setCaseChrome(label, `${total.toLocaleString()} recurring ${cfg.plural}`, false);
     bodyEl.innerHTML = '';
-    bodyEl.appendChild(el('p', 'cs-count',
-      `${matches.length.toLocaleString()}${matches.length === ENTITY_DIRECTORY_RESULT_LIMIT ? '+' : ''} recurring ${resultNoun} matching "${String(rawQuery || '').trim()}".`));
+    const countEl = bodyEl.appendChild(el('p', 'cs-count', esc(`${matches.length.toLocaleString()} ${matchText}.`)));
     if (!matches.length) {
       bodyEl.appendChild(el('div', 'cs-hint', `No compact ${cfg.singular} facet match. Try a narrower name, or search Cases with the ${field}: field.`));
       csUpdateSelectionUi();
       return true;
     }
     const ul = el('ul', 'cs-results cs-case-results');
-    matches.forEach((item) => {
-      const li = el('li');
-      const link = el('a', 'cs-case-row-link cs-entity-row-link');
-      link.href = '#/cases';
-      link.appendChild(el('span', null, caseStateIconHtml({ key: '', label: cfg.singular })));
-      link.appendChild(el('div', 'cs-r-title-name', esc(item.label)));
-      link.appendChild(el('div', 'cs-r-title', esc(matterLabel(item.count))));
-      link.addEventListener('click', (ev) => {
-        ev.preventDefault();
-        openEntityFacetCases(kind, item);
-      });
-      li.appendChild(link);
-      ul.appendChild(li);
-    });
+    const more = el('button', 'cs-profile-lazy-more');
+    more.type = 'button';
+    let shown = 0;
+    const showNext = () => {
+      const end = Math.min(matches.length, shown + ENTITY_DIRECTORY_RESULT_LIMIT);
+      for (const item of matches.slice(shown, end)) {
+        const li = el('li');
+        const link = el('a', 'cs-case-row-link cs-entity-row-link');
+        link.href = '#/cases';
+        link.appendChild(el('span', null, caseStateIconHtml({ key: '', label: cfg.singular })));
+        link.appendChild(el('div', 'cs-r-title-name', esc(item.label)));
+        link.appendChild(el('div', 'cs-r-title', esc(matterLabel(item.count))));
+        link.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          openEntityFacetCases(kind, item);
+        });
+        li.appendChild(link);
+        ul.appendChild(li);
+      }
+      shown = end;
+      const remaining = matches.length - shown;
+      countEl.textContent = remaining > 0
+        ? `Showing the first ${shown.toLocaleString()} of ${matches.length.toLocaleString()} ${matchText}.`
+        : `${matches.length.toLocaleString()} ${matchText}.`;
+      const next = Math.min(ENTITY_DIRECTORY_RESULT_LIMIT, remaining);
+      more.textContent = `Show ${next.toLocaleString()} more match${next === 1 ? '' : 'es'}`;
+      more.hidden = remaining <= 0;
+    };
+    more.addEventListener('click', showNext);
     bodyEl.appendChild(ul);
+    bodyEl.appendChild(more);
+    showNext();
     csUpdateSelectionUi();
     return true;
   }
@@ -30011,6 +30173,129 @@ import {
     });
   }
 
+  // ── Case-search continuations. ──────────────────────────────────────────
+  // Each one fetches matches beyond those already shown, as
+  // (seen, want, stillCurrent) => { rows, done, cancelled? }. `seen` holds every
+  // case number in hand; a continuation skips those and adds the ones it returns.
+  function takeUnseenCaseRows(rows, seen, out) {
+    for (const row of rows || []) {
+      const caseNumber = String(row?.case_number || '').trim();
+      if (!caseNumber || seen.has(caseNumber)) continue;
+      seen.add(caseNumber);
+      out.push(row);
+    }
+    return out;
+  }
+
+  // The indexed service answers at most CASE_SEARCH_RESULT_LIMIT rows a call
+  // and has no offset. It orders matches by filing year, newest first, with
+  // unknown-year rows last (year_max does not exclude them), so a capped answer
+  // is complete for every year newer than its oldest row. The next call resumes
+  // at that year with year_max. A year with more matches than one answer holds
+  // is read from that year's compact-directory shards, skipping the cases in hand.
+  function caseSearchApiYearBucket(row) {
+    const raw = String(row?.year ?? '').trim();
+    const year = /^\d{4}$/.test(raw)
+      ? Number(raw)
+      : (raw ? NaN : Number(caseDirectoryYearFromCase(row?.case_number) || NaN));
+    return Number.isFinite(year) ? year : 'unknown';
+  }
+
+  function caseSearchApiResumeBucket(rows) {
+    let oldest = null;
+    for (const row of rows || []) {
+      const bucket = caseSearchApiYearBucket(row);
+      if (bucket === 'unknown') return 'unknown';
+      if (oldest == null || bucket < oldest) oldest = bucket;
+    }
+    return oldest;
+  }
+
+  function indexedCaseSearchContinuation({ q, yearMin = null, yearMax = null, rows }) {
+    // year_min excludes unknown-year rows from the service, so a lower bound
+    // ends the walk at that year.
+    const includeUnknown = yearMin == null;
+    let bucket = caseSearchApiResumeBucket(rows);
+    let fromDirectory = false;
+    return async (seen, want, stillCurrent = () => true) => {
+      const out = [];
+      for (let step = 0; out.length < want && step < 500; step += 1) {
+        if (bucket == null
+          || (bucket === 'unknown' && !includeUnknown)
+          || (bucket !== 'unknown' && yearMin != null && bucket < yearMin)) {
+          return { rows: out, done: true };
+        }
+        if (bucket === 'unknown' || fromDirectory) {
+          const direct = await filterCaseDirectory({
+            q,
+            ...(bucket === 'unknown' ? { unknownYearOnly: true } : { yearMin: bucket, yearMax: bucket }),
+            excludedCaseNumbers: seen,
+            limit: want - out.length,
+            stillCurrent,
+          });
+          if (direct.cancelled || !stillCurrent()) return { rows: out, done: false, cancelled: true };
+          takeUnseenCaseRows(direct.rows, seen, out);
+          if (direct.capped) return { rows: out, done: false };
+          fromDirectory = false;
+          bucket = bucket === 'unknown' ? null : bucket - 1;
+          continue;
+        }
+        const answer = await searchCaseDirectoryApi({
+          q,
+          yearMin,
+          yearMax: bucket,
+          limit: CASE_SEARCH_RESULT_LIMIT,
+        });
+        if (!stillCurrent()) return { rows: out, done: false, cancelled: true };
+        const before = out.length;
+        takeUnseenCaseRows(answer?.rows, seen, out);
+        if (!answer?.capped) return { rows: out, done: true };
+        const resume = caseSearchApiResumeBucket(answer.rows);
+        if (resume == null) return { rows: out, done: true };
+        bucket = resume === 'unknown' ? resume : Math.min(resume, bucket);
+        // Nothing new: this year alone fills an answer, so read its shards.
+        fromDirectory = out.length === before;
+      }
+      return { rows: out, done: false };
+    };
+  }
+
+  function directoryCaseSearchContinuation(filterOpts = {}) {
+    const excluded = filterOpts.excludedCaseNumbers instanceof Set ? filterOpts.excludedCaseNumbers : null;
+    return async (seen, want, stillCurrent = () => true) => {
+      const direct = await filterCaseDirectory({
+        ...filterOpts,
+        excludedCaseNumbers: excluded ? new Set([...excluded, ...seen]) : seen,
+        limit: want,
+        stillCurrent,
+      });
+      if (direct.cancelled || !stillCurrent()) return { rows: [], done: false, cancelled: true };
+      return { rows: takeUnseenCaseRows(direct.rows, seen, []), done: !direct.capped };
+    };
+  }
+
+  // Pages an ordered list of candidate case numbers into directory rows,
+  // keeping only rows that pass `keepRow` when one is given.
+  function caseNumberListContinuation(numbers, keepRow = null) {
+    const list = Array.isArray(numbers) ? numbers.slice() : [];
+    let offset = 0;
+    return async (seen, want, stillCurrent = () => true) => {
+      const out = [];
+      while (offset < list.length && out.length < want) {
+        const size = keepRow ? 1000 : want - out.length;
+        const batch = list.slice(offset, offset + size)
+          .filter((caseNumber) => !seen.has(String(caseNumber ?? '').trim()));
+        offset += size;
+        if (!batch.length) continue;
+        let rows = await resolveDirectoryRows(batch);
+        if (!stillCurrent()) return { rows: out, done: false, cancelled: true };
+        if (keepRow) rows = rows.filter(keepRow);
+        takeUnseenCaseRows(rows, seen, out);
+      }
+      return { rows: out, done: offset >= list.length };
+    };
+  }
+
   // Full-record clause scan over a candidate set (the Advanced worker).
   async function caseClauseScan(searchRows, clauses, q, opts = {}) {
     const seq = ++caseSearchSeq;
@@ -30098,17 +30383,23 @@ import {
       const subject = labels.length ? labels.join(', ') : 'Full-record';
       renderCaseResults([], `${prefix}${subject} search reads full archived case records. Add a case number, case title, filing year, or indexed facet to keep the candidate set bounded.`);
     };
-    const renderDirectRows = (rows, capped, description) => {
-      rows.sort((a, b) => csCaseNumericSort(b) - csCaseNumericSort(a)
-        || String(b.case_number || '').localeCompare(String(a.case_number || '')));
-      const top = rows.slice(0, CASE_SEARCH_RESULT_LIMIT);
-      renderCaseResults(top, `${top.length.toLocaleString()}${capped || rows.length > CASE_SEARCH_RESULT_LIMIT ? '+' : ''} case${top.length === 1 ? '' : 's'} ${description}.`);
+    // paging: { more, unreachable } for matches beyond `rows`; rows past the
+    // first page are already in hand and page in from memory.
+    const renderDirectRows = (rows, description, paging = {}) => {
+      renderPagedCaseResults({
+        rows: rows.slice().sort((a, b) => csCaseNumericSort(b) - csCaseNumericSort(a)
+          || String(b.case_number || '').localeCompare(String(a.case_number || ''))),
+        description,
+        more: paging.more || null,
+        unreachable: !!paging.unreachable,
+      });
     };
 
     if (!q && !clauses.length && !hasYear) { renderBrowse(); return; }
     if (!clauses.length) {
       showHint(q ? 'Searching the case index...' : 'Searching the compact case directory...');
       let direct = null;
+      let more = null;
       if (q) {
         try {
           direct = await searchCaseDirectoryApi({
@@ -30117,6 +30408,7 @@ import {
             yearMax,
             limit: CASE_SEARCH_RESULT_LIMIT,
           });
+          if (direct.capped) more = indexedCaseSearchContinuation({ q, yearMin, yearMax, rows: direct.rows });
         } catch {
           // Exact case numbers and year-bounded searches remain cheap against
           // the static directory when the indexed endpoint is unavailable.
@@ -30135,10 +30427,11 @@ import {
           limit: CASE_SEARCH_RESULT_LIMIT,
           stillCurrent: searchCurrent,
         });
+        if (direct.capped) more = directoryCaseSearchContinuation({ q, yearMin, yearMax });
       }
       if (!searchCurrent()) return;
       const description = `${q ? `matching ${qLabel}` : ''}${q && hasYear ? ', ' : ''}${hasYear ? yearLabel : ''}`.trim();
-      renderDirectRows(direct.rows, direct.capped, description || 'in the compact directory');
+      renderDirectRows(direct.rows, description || 'in the compact directory', { more });
       return;
     }
 
@@ -30153,7 +30446,10 @@ import {
         return;
       }
       const rowMap = new Map();
-      let capped = false;
+      // A compact or negative branch that hits the candidate cap cannot be
+      // paged further; the facet union can.
+      let unreachable = false;
+      let more = null;
       if (compactClauses.length) {
         showHint('Searching compact case fields...');
         const direct = await filterCaseDirectory({
@@ -30166,7 +30462,7 @@ import {
           stillCurrent: searchCurrent,
         });
         if (!searchCurrent()) return;
-        capped ||= direct.capped;
+        unreachable ||= direct.capped;
         direct.rows.forEach((row) => row?.case_number && rowMap.set(row.case_number, row));
       }
       const facetNumbers = new Set();
@@ -30200,43 +30496,31 @@ import {
           stillCurrent: searchCurrent,
         });
         if (!searchCurrent()) return;
-        capped ||= direct.capped;
+        unreachable ||= direct.capped;
         direct.rows.forEach((row) => row?.case_number && rowMap.set(row.case_number, row));
       }
       if (facetNumbers.size) {
         // Narrow a large union before enforcing the display cap. Filing year is
         // encoded in normal case numbers, so discard other years without loading
-        // their directory shards. If free text remains, walk newest numbers in
-        // bounded batches until an overflow match is proved or the union ends.
+        // their directory shards. Resolve the newest numbers until a page is
+        // filled; the rest of the union pages in on request.
         let numbers = filterCaseNumbersByYear([...facetNumbers], yearMin, yearMax);
         numbers.sort((a, b) => csCaseNumericSort({ case_number: b }) - csCaseNumericSort({ case_number: a })
           || String(b).localeCompare(String(a)));
-        if (!q) {
-          const selected = numbers.slice(0, CASE_SEARCH_RESULT_LIMIT + 1);
-          let rows = await resolveDirectoryRows(selected);
-          if (!searchCurrent()) return;
-          if (hasYear) rows = rows.filter(inYear);
-          rows.forEach((row) => row?.case_number && rowMap.set(row.case_number, row));
-          capped ||= numbers.length > selected.length || rowMap.size > CASE_SEARCH_RESULT_LIMIT;
-        } else {
-          const batchSize = 1000;
-          for (let offset = 0; offset < numbers.length; offset += batchSize) {
-            let rows = await resolveDirectoryRows(numbers.slice(offset, offset + batchSize));
-            if (!searchCurrent()) return;
-            if (hasYear) rows = rows.filter(inYear);
-            rows = rows.filter((row) => caseIndexMatches(row, q));
-            rows.forEach((row) => row?.case_number && rowMap.set(row.case_number, row));
-            if (rowMap.size > CASE_SEARCH_RESULT_LIMIT) {
-              capped = true;
-              break;
-            }
-          }
-        }
+        const keepRow = hasYear || q
+          ? (row) => (!hasYear || inYear(row)) && (!q || caseIndexMatches(row, q))
+          : null;
+        const facetPages = caseNumberListContinuation(numbers, keepRow);
+        const seen = new Set(rowMap.keys());
+        const first = await facetPages(seen, CASE_SEARCH_RESULT_LIMIT, searchCurrent);
+        if (first.cancelled || !searchCurrent()) return;
+        first.rows.forEach((row) => row?.case_number && rowMap.set(row.case_number, row));
+        if (!first.done) more = facetPages;
       }
       renderDirectRows(
         [...rowMap.values()],
-        capped,
         `matching ${clauses.map((clause) => facetClauseLabel(clause)).join(' OR ')}${q ? ` and ${qLabel}` : ''}${hasYear ? ', ' + yearLabel : ''}`,
+        { more, unreachable },
       );
       return;
     }
@@ -30267,6 +30551,7 @@ import {
       !handledFacets.includes(clause) && !handledCompact.includes(clause));
     let rows = [];
     let capped = false;
+    let more = null;
 
     if (facetSet != null) {
       showHint('Loading indexed case candidates...');
@@ -30296,6 +30581,16 @@ import {
       if (!searchCurrent()) return;
       rows = direct.rows;
       capped = direct.capped;
+      if (capped && !other.length) {
+        more = directoryCaseSearchContinuation({
+          q,
+          clauses: handledCompact,
+          join: 'and',
+          yearMin,
+          yearMax,
+          excludedCaseNumbers: excludedFacetCases,
+        });
+      }
     } else if (other.length) {
       narrowingMessage(other);
       return;
@@ -30309,8 +30604,8 @@ import {
       ];
       renderDirectRows(
         rows,
-        capped,
         `matching ${labels.join(' AND ')}${q ? ` and ${qLabel}` : ''}${hasYear ? ', ' + yearLabel : ''}`,
+        { more },
       );
       return;
     }
@@ -30357,8 +30652,9 @@ import {
       try {
         const matches = await searchEntityProfileRows('attorneys', startText);
         if (!searchCurrent()) return;
-        renderEntityResults('attorneys', matches,
-          `${matches.length}${matches.length === ENTITY_DIRECTORY_RESULT_LIMIT ? '+' : ''} attorney profile${matches.length === 1 ? '' : 's'} matching "${startText}".`);
+        renderEntityMatchPages(matches,
+          (n) => `${n.toLocaleString()} attorney profile${n === 1 ? '' : 's'} matching "${startText}"`,
+          (page, countMsg, opts) => renderEntityResults('attorneys', page, countMsg, opts));
       } catch (e) {
         if (!searchCurrent()) return;
         showError('Could not filter attorney profiles: ' + (e.message || String(e)) + '.');
@@ -30385,9 +30681,11 @@ import {
         profileTokenMatch(r, q) ||
         String(r.display_name || '').toLowerCase().includes(q) ||
         String(r.key || '').toLowerCase().includes(q)
-      ), 'firms').slice(0, 300);
+      ), 'firms');
       if (matches.length) {
-        renderEntityResults('firms', matches, `${matches.length}${matches.length === 300 ? '+' : ''} firm profile${matches.length === 1 ? '' : 's'} matching "${startText}".`);
+        renderEntityMatchPages(matches,
+          (n) => `${n.toLocaleString()} firm profile${n === 1 ? '' : 's'} matching "${startText}"`,
+          (page, countMsg, opts) => renderEntityResults('firms', page, countMsg, opts));
       } else {
         await renderEntityFacetSearch('firms', startText, { stillCurrent: searchCurrent });
       }
@@ -30405,19 +30703,30 @@ import {
       if (litigantsError) { showError('Could not load litigants (data/litigants.json): ' + litigantsError + '.'); return; }
       if (!q) { await renderLitigantDirectoryBrowse({ stillCurrent: searchCurrent }); return; }
       if (looksLikeCaseNumberQuery(q)) {
-        const rows = await searchCaseDirectory(startText, ENTITY_DIRECTORY_RESULT_LIMIT);
+        const direct = await filterCaseDirectory({
+          q: startText,
+          limit: CASE_SEARCH_RESULT_LIMIT,
+          stillCurrent: searchCurrent,
+        });
         if (!searchCurrent()) return;
-        renderCaseResults(rows, rows.length
-          ? `${rows.length.toLocaleString()} compact directory case${rows.length === 1 ? '' : 's'} matching "${startText}".`
-          : `No compact directory match for "${startText}".`);
+        if (!direct.rows.length) {
+          renderCaseResults([], `No compact directory match for "${startText}".`);
+          return;
+        }
+        renderPagedCaseResults({
+          rows: direct.rows,
+          description: `in the compact directory matching "${startText}"`,
+          more: direct.capped ? directoryCaseSearchContinuation({ q: startText }) : null,
+        });
         return;
       }
       showHint('Filtering litigant profile directory...');
       try {
         const matches = await searchEntityProfileRows('litigants', startText);
         if (!searchCurrent()) return;
-        renderLitigantResults(matches,
-          `${matches.length}${matches.length === ENTITY_DIRECTORY_RESULT_LIMIT ? '+' : ''} litigant profile${matches.length === 1 ? '' : 's'} matching "${startText}".`);
+        renderEntityMatchPages(matches,
+          (n) => `${n.toLocaleString()} litigant profile${n === 1 ? '' : 's'} matching "${startText}"`,
+          (page, countMsg, opts) => renderLitigantResults(page, countMsg, opts));
       } catch (e) {
         if (!searchCurrent()) return;
         showError('Could not filter litigant profiles: ' + (e.message || String(e)) + '.');
@@ -30438,8 +30747,9 @@ import {
         try {
           const matches = await searchEntityProfileRows('judges', startText);
           if (!searchCurrent()) return;
-          renderEntityResults(scope, matches,
-            `${matches.length}${matches.length === ENTITY_DIRECTORY_RESULT_LIMIT ? '+' : ''} judge profile${matches.length === 1 ? '' : 's'} matching "${startText}".`);
+          renderEntityMatchPages(matches,
+            (n) => `${n.toLocaleString()} judge profile${n === 1 ? '' : 's'} matching "${startText}"`,
+            (page, countMsg, opts) => renderEntityResults('judges', page, countMsg, opts));
         } catch (e) {
           if (!searchCurrent()) return;
           showError('Could not filter judge profiles: ' + (e.message || String(e)) + '.');
