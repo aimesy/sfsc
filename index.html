@@ -11934,6 +11934,7 @@ let statisticsRankingRows = [];
 let statisticsRankingTopics = [];
 let statisticsAggregateMeta = null;
 let statisticsRankingMeta = null;
+let statisticsRankedAttorneys = null;
 let statisticsJudgmentRows = [];
 let statisticsJudgmentMeta = null;
 let statisticsJudgmentMatterFacets = new Map();
@@ -12309,6 +12310,25 @@ async function statisticsLoadRankingRows() {
   };
 }
 
+// The judgment ranking export lists an attorney once per spelling of the bar
+// number it saw, so 090127 and 90127 arrive as two attorneys on one judgment.
+// Keep the first entry for each bar number without its leading zeros (or for
+// each name, when no bar number was resolved).
+function statisticsUniqueJudgmentAttorneyNames(attorneys) {
+  const seen = new Set();
+  const names = [];
+  for (const attorney of Array.isArray(attorneys) ? attorneys : []) {
+    const name = String(attorney?.attorney_name || '').trim();
+    if (!name) continue;
+    const bar = String(attorney?.bar_number || '').replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+    const key = bar ? `bar:${bar}` : `name:${name.toUpperCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    names.push(name);
+  }
+  return names;
+}
+
 function statisticsJudgmentSatisfactionLabel(row) {
   const satisfactionStatusLabel = String(row?.satisfaction_status_label || '').trim();
   const satisfactionState = String(row?.satisfaction_state || '').trim().toLowerCase();
@@ -12341,10 +12361,14 @@ function statisticsNormalizeJudgment(row, fallbackRank) {
   ].filter(([, value]) => value != null && Number.isFinite(Number(value)))
     .map(([label, value]) => `${label}: $${Number(value).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`)
     .join(' · ');
-  const attorneys = (Array.isArray(row?.attorneys) ? row.attorneys : [])
-    .map((attorney) => String(attorney?.attorney_name || '').trim())
-    .filter(Boolean);
-  if (row?.attorneys_truncated) attorneys.push(`+${Math.max(0, Number(row?.attorney_count) - attorneys.length)} more`);
+  const attorneys = statisticsUniqueJudgmentAttorneyNames(row?.attorneys);
+  if (row?.attorneys_truncated) {
+    // attorney_count counts every listed spelling, so subtract the listed
+    // entries, duplicates included, to leave only the unlisted ones.
+    const listed = (Array.isArray(row?.attorneys) ? row.attorneys : [])
+      .filter((attorney) => String(attorney?.attorney_name || '').trim()).length;
+    attorneys.push(`+${Math.max(0, Number(row?.attorney_count) - listed)} more`);
+  }
   const publishedFacet = statisticsJudgmentMatterFacets.get(caseNumber.replace(/[^A-Z0-9]/g, '')) || {};
   return {
     '#': Math.max(1, Math.trunc(Number(row?.rank) || fallbackRank)),
@@ -13613,10 +13637,14 @@ function statisticsUpdateDataSummary(state = statisticsControlState) {
     const end = statisticsFormatAsOfDate(statisticsRankingMeta.methodology?.last_2_years_end_date);
     const topic = statisticsTopicForState(state);
     const dataMeasure = STATISTICS_RANKING_DATA_MEASURES.get(state.rankingMeasure);
-    const rankedCount = Math.max(0, Math.trunc(
+    const applied = statisticsRankedAttorneys?.topic === state.rankingTopic
+      && statisticsRankedAttorneys?.measure === state.rankingMeasure
+      ? statisticsRankedAttorneys : null;
+    const rankedCount = applied ? applied.count : Math.max(0, Math.trunc(
       Number(topic?.rankingCounts?.[dataMeasure] ?? topic?.matchedAttorneyCount) || 0,
     ));
-    const coverage = rankedCount ? ` · ${rankedCount.toLocaleString()} ranked attorneys` : '';
+    const coverage = applied || rankedCount
+      ? ` · ${rankedCount.toLocaleString()}${applied?.atLeast ? '+' : ''} ranked attorneys` : '';
     const window = start && end ? ` · two-year window ${start}-${end}` : '';
     summary.textContent = `${statisticsRankingTopics.length.toLocaleString()} matter types${coverage}${window}`;
     return;
@@ -14038,10 +14066,10 @@ function statisticsPreparedRows(state) {
   }
   if (state.mode === 'rankings') {
     const needle = state.rankingFilter.toLowerCase();
-    const rankedRows = statisticsRankingRowsForState(state)
-      .filter((row) => Number.isFinite(row[state.rankingMeasure])
-        && (!STATISTICS_ATTORNEY_JUDGMENT_MEASURES.has(state.rankingMeasure)
-          || row[state.rankingMeasure] > 0));
+    const sourceRows = statisticsRankingRowsForState(state);
+    // Only attorneys with a positive value are ranked by a measure, so an
+    // attorney with no matters in the last two years is not tied for last.
+    const rankedRows = sourceRows.filter((row) => row[state.rankingMeasure] > 0);
     rankedRows.sort((left, right) => statisticsCompareRankingRows(
       left, right, state.rankingMeasure, -1,
     ));
@@ -14060,6 +14088,7 @@ function statisticsPreparedRows(state) {
       categoryField: 'Attorney',
       measure: state.rankingMeasure,
       total: rows.length,
+      rankedAttorneys: statisticsRankedAttorneyCount(state, sourceRows.length, rankedRows.length),
       rows: state.rankingLimit ? rows.slice(0, state.rankingLimit) : rows,
     };
   }
@@ -14125,18 +14154,40 @@ function statisticsAssignCompetitionRanks(rows, measure) {
   return rows;
 }
 
+// The published ranking order: the measure, then recent matters, matters and
+// all civil matters, then name and bar number.
+const STATISTICS_RANKING_TIEBREAK_MEASURES = Object.freeze([
+  'Matters within the last 2 years', 'Matters', 'All civil matters',
+]);
+
 function statisticsCompareRankingRows(left, right, measure, direction) {
-  const measures = [...new Set([
-    measure,
-    'Matters within the last 2 years',
-    'Matters',
-  ])];
+  const measures = [...new Set([measure, ...STATISTICS_RANKING_TIEBREAK_MEASURES])];
   for (const key of measures) {
     const difference = Number(left[key]) - Number(right[key]);
     if (difference) return direction * difference;
   }
   return left.Attorney.localeCompare(right.Attorney)
     || left['Bar number'].localeCompare(right['Bar number']);
+}
+
+// How many attorneys the selected measure ranks. The full topic detail gives
+// the exact count, and so does a bootstrap list that ends before the published
+// ranking does. Otherwise use the published count, except for matters within
+// the last 2 years, whose published count also includes attorneys with none.
+function statisticsRankedAttorneyCount(state, listedCount, rankedCount) {
+  const topic = statisticsTopicForState(state);
+  const published = Math.max(0, Math.trunc(Number(
+    topic?.rankingCounts?.[STATISTICS_RANKING_DATA_MEASURES.get(state.rankingMeasure)],
+  ) || 0));
+  const fromDetail = statisticsRankingNeedsDetail(state, topic)
+    && statisticsRankingDetails.has(topic.key);
+  if (fromDetail || rankedCount < listedCount || listedCount >= published) {
+    return { count: rankedCount, atLeast: false };
+  }
+  if (state.rankingMeasure === 'Matters within the last 2 years') {
+    return { count: rankedCount, atLeast: true };
+  }
+  return { count: published, atLeast: false };
 }
 
 async function statisticsFitPerspectiveDatagrid(viewer) {
@@ -14533,6 +14584,13 @@ async function statisticsApplyControls(applyGeneration = statisticsApplyGenerati
   const isJudgments = statisticsControlState.mode === 'judgments';
   const isCategories = statisticsIsCategories(statisticsControlState);
   statisticsCurrentPerspectiveRows = prepared.rows;
+  if (isRankings) {
+    statisticsRankedAttorneys = {
+      topic: statisticsControlState.rankingTopic,
+      measure: statisticsControlState.rankingMeasure,
+      ...prepared.rankedAttorneys,
+    };
+  }
   await statisticsTable.replace(prepared.rows);
   const viewer = document.getElementById('statistics-viewer');
   // Perspective can retain the previous datagrid view when a shared, named
@@ -14549,7 +14607,7 @@ async function statisticsApplyControls(applyGeneration = statisticsApplyGenerati
   else {
     const direction = statisticsControlState.sort === 'value_asc' ? 'asc' : 'desc';
     perspectiveSort = isRankings
-      ? [...new Set([measure, 'Matters within the last 2 years', 'Matters'])]
+      ? [...new Set([measure, ...STATISTICS_RANKING_TIEBREAK_MEASURES])]
         .map((rankingMeasure) => [rankingMeasure, direction])
       : [[measure, direction]];
     perspectiveSort.push([categoryField, 'asc']);
@@ -14619,8 +14677,10 @@ async function statisticsApplyControls(applyGeneration = statisticsApplyGenerati
     const classified = classifiedCaseCount
       ? ` · ${classifiedCaseCount.toLocaleString()} classified cases` : '';
     const judgmentCaveat = STATISTICS_ATTORNEY_JUDGMENT_MEASURES.has(measure)
-      ? ' · each distinct case counted once per associated attorney; attorney totals are not additive' : '';
-    completedState = `${topic?.label || 'Matter type'} · ${rowSummary} · ${measure}${categories}${classified}${judgmentCaveat}`;
+      ? ' · each judgment entry counted once for every associated attorney; attorney totals are not additive' : '';
+    const noneRanked = prepared.rankedAttorneys?.count === 0
+      ? ' · no attorney here has a value above zero for this measure' : '';
+    completedState = `${topic?.label || 'Matter type'} · ${rowSummary} · ${measure}${categories}${classified}${judgmentCaveat}${noneRanked}`;
   } else if (isJudgments) {
     const selectedType = statisticsJudgmentMeta?.matterTypes
       ?.find((item) => item.key === statisticsControlState.judgmentMatterType)?.label;

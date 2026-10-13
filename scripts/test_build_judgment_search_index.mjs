@@ -10,8 +10,16 @@ import {
   normalizeSearchText,
   postingBucket,
   searchTrigrams,
+  uniqueAttorneyNames,
 } from './build_judgment_search_index.mjs';
 
+assert.deepEqual(uniqueAttorneyNames([
+  { attorney_name: 'SCADDEN, JAMES G.', bar_number: '090127' },
+  { attorney_name: 'SCADDEN, JAMES G.', bar_number: '90127' },
+  { attorney_name: 'STEIN, LARRY J.', bar_number: '' },
+  { attorney_name: 'Stein, Larry J.', bar_number: '' },
+  { attorney_name: ' ', bar_number: '111111' },
+]), ['SCADDEN, JAMES G.', 'STEIN, LARRY J.']);
 assert.equal(normalizeSearchText('  Smith & Wesson, LLP  '), 'smith wesson llp');
 assert(searchTrigrams('CGC-24-123456').has('cgc'));
 assert(searchTrigrams('CGC-24-123456').has('c24'));
@@ -25,7 +33,11 @@ try {
   fs.mkdirSync(rankingDir, { recursive: true });
   const rows = [
     { rank: 1, case_number: 'CGC24000001', case_title: 'Alpha v. Smith', judgment_amount: 100, attorneys: [{ attorney_name: 'Jane Doe' }], matter_type: 'Civil', matter_type_key: 'civil', matter_category: 'Contract', matter_category_key: 'civil:contract' },
-    { rank: 2, case_number: 'CGC24000002', case_title: 'Beta', judgment_amount: 90, attorneys: [{ attorney_name: 'John Smith' }] },
+    { rank: 2, case_number: 'CGC24000002', case_title: 'Beta', judgment_amount: 90, attorney_count: 30, attorneys_truncated: true, attorneys: [
+      { attorney_name: 'John Smith', bar_number: '053208' },
+      { attorney_name: 'John Smith', bar_number: '53208' },
+      { attorney_name: 'Ann Lee', bar_number: '131867' },
+    ] },
     { rank: 3, case_number: 'CGC24000003', case_title: 'Gamma', judgment_amount: 80, attorneys: [] },
   ];
   fs.writeFileSync(path.join(rankingDir, '000001-000003.json'), JSON.stringify({
@@ -49,6 +61,9 @@ try {
   assert.equal(firstRows.r.length, 2);
   assert.equal(firstRows.r[0][DETAIL_COLUMNS.indexOf('matter_type_key')], 'civil');
   assert.equal(firstRows.r[0][DETAIL_COLUMNS.indexOf('matter_category_key')], 'civil:contract');
+  assert.deepEqual(firstRows.r[1][DETAIL_COLUMNS.indexOf('attorney_names')], ['John Smith', 'Ann Lee']);
+  // The published 30 counts the dropped spelling; 29 leaves the viewer's +27 more unchanged.
+  assert.equal(firstRows.r[1][DETAIL_COLUMNS.indexOf('attorney_count')], 29);
   const smithBucket = JSON.parse(fs.readFileSync(path.join(outputDir, 'postings', `${String(postingBucket('smi', 8)).padStart(2, '0')}.json`)));
   assert(smithBucket.p.smi);
 } finally {

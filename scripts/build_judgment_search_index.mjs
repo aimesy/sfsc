@@ -65,17 +65,40 @@ export function encodeDeltaVarints(values) {
   return Buffer.from(bytes).toString('base64');
 }
 
+// The ranking export lists an attorney once per spelling of the bar number it
+// saw (090127 and 90127). Keep the first entry for each bar number without its
+// leading zeros, or for each name when no bar number was resolved. The viewer's
+// statisticsUniqueJudgmentAttorneyNames applies the same rule to raw shards.
+export function uniqueAttorneyNames(attorneys) {
+  const seen = new Set();
+  const names = [];
+  for (const attorney of Array.isArray(attorneys) ? attorneys : []) {
+    const name = String(attorney?.attorney_name || '').trim();
+    if (!name) continue;
+    const bar = String(attorney?.bar_number || '').replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+    const key = bar ? `bar:${bar}` : `name:${name.toUpperCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    names.push(name);
+  }
+  return names;
+}
+
 function compactRow(row, ordinal) {
-  const attorneyNames = (Array.isArray(row.attorneys) ? row.attorneys : [])
-    .map((attorney) => String(attorney?.attorney_name || '').trim())
-    .filter(Boolean);
-  const values = { ...row, ordinal, attorney_names: attorneyNames };
+  const attorneyNames = uniqueAttorneyNames(row.attorneys);
+  const listed = (Array.isArray(row.attorneys) ? row.attorneys : [])
+    .filter((attorney) => String(attorney?.attorney_name || '').trim()).length;
+  // The viewer shows attorney_count minus the names as "+N more", so drop the
+  // duplicates removed here from the count too.
+  const attorneyCount = row.attorney_count == null || !Number.isFinite(Number(row.attorney_count))
+    ? row.attorney_count
+    : Math.max(attorneyNames.length, Number(row.attorney_count) - (listed - attorneyNames.length));
+  const values = { ...row, ordinal, attorney_names: attorneyNames, attorney_count: attorneyCount };
   return DETAIL_COLUMNS.map((column) => values[column] ?? null);
 }
 
 function rowSearchGrams(row) {
-  const attorneyNames = (Array.isArray(row.attorneys) ? row.attorneys : [])
-    .map((attorney) => attorney?.attorney_name || '');
+  const attorneyNames = uniqueAttorneyNames(row.attorneys);
   const grams = new Set();
   for (const field of [row.case_number, row.case_title, ...attorneyNames]) {
     for (const gram of searchTrigrams(field)) grams.add(gram);

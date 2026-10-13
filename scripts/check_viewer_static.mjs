@@ -1437,6 +1437,129 @@ assert.equal(
   'Full satisfaction recorded',
   'an affirmative full-satisfaction signal should remain explicit',
 );
+
+const judgmentNormalizeStart = html.indexOf('function statisticsUniqueJudgmentAttorneyNames(attorneys) {');
+const judgmentNormalizeEnd = html.indexOf('\n\nasync function statisticsLoadJudgmentRows', judgmentNormalizeStart);
+assert.notEqual(judgmentNormalizeStart, -1, 'Statistics judgment attorney de-duplication should exist');
+assert.notEqual(judgmentNormalizeEnd, -1, 'Statistics judgment normalization should have a stable boundary');
+const statisticsNormalizeJudgment = new Function(
+  'statisticsJudgmentMatterFacets',
+  `${html.slice(judgmentNormalizeStart, judgmentNormalizeEnd)}
+return statisticsNormalizeJudgment;`,
+)(new Map());
+const paddedDuplicateJudgment = statisticsNormalizeJudgment({
+  rank: 2,
+  case_number: 'CGC20276823',
+  judgment_amount: 325000000,
+  attorney_count: 5,
+  attorneys: [
+    { attorney_name: 'DONADIO, DAVID R', bar_number: '154436' },
+    { attorney_name: 'SCADDEN, JAMES G.', bar_number: '090127' },
+    { attorney_name: 'SCADDEN, JAMES G.', bar_number: '90127' },
+    { attorney_name: 'MORRISON & FOERSTER', bar_number: '' },
+    { attorney_name: 'Morrison & Foerster', bar_number: '' },
+  ],
+}, 2);
+assert.equal(paddedDuplicateJudgment.Attorneys, 'DONADIO, DAVID R; SCADDEN, JAMES G.; MORRISON & FOERSTER',
+  'a judgment should list an attorney once even when the export spells the bar number with and without its leading zero');
+const truncatedDuplicateJudgment = statisticsNormalizeJudgment({
+  rank: 9,
+  case_number: 'CGC15276471',
+  judgment_amount: 42157401.58,
+  attorney_count: 40,
+  attorneys_truncated: true,
+  attorneys: [
+    { attorney_name: 'OBERG, LISA L', bar_number: '120139' },
+    { attorney_name: 'BRAYTON, ALAN RICHARD', bar_number: '073685' },
+    { attorney_name: 'BRAYTON, ALAN RICHARD', bar_number: '73685' },
+  ],
+}, 9);
+assert.equal(truncatedDuplicateJudgment.Attorneys, 'OBERG, LISA L; BRAYTON, ALAN RICHARD; +37 more',
+  'removing a listed duplicate spelling must not inflate the count of unlisted attorneys');
+assert.equal(
+  statisticsNormalizeJudgment({
+    case_number: 'CGC24000001', judgment_amount: 100, attorney_count: 14, attorneys_truncated: true,
+    attorneys: [{ attorney_name: 'JANE DOE' }, { attorney_name: 'JOHN ROE' }],
+  }, 1).Attorneys,
+  'JANE DOE; JOHN ROE; +12 more',
+  'search result rows carry names only and should keep their published unlisted count',
+);
+
+const rankingPreparedStart = html.indexOf('function statisticsPreparedRows(state) {');
+const rankingPreparedEnd = html.indexOf('\n\nasync function statisticsFitPerspectiveDatagrid', rankingPreparedStart);
+assert.notEqual(rankingPreparedStart, -1, 'Statistics prepared rows should exist');
+assert.notEqual(rankingPreparedEnd, -1, 'Statistics ranking helpers should have a stable boundary');
+const rankingTopic = {
+  key: 'legal_malpractice',
+  label: 'Legal malpractice',
+  rankingCounts: { matter_count_last_2_years: 4, matter_count: 4, judgment_count: 1 },
+};
+let rankingSourceRows = [];
+let rankingUsesDetail = true;
+const rankingHelpers = new Function(
+  'statisticsIsCategories', 'statisticsTaxonomyRowsForState', 'statisticsRankingRowsForState',
+  'statisticsTopicForState', 'STATISTICS_RANKING_DATA_MEASURES', 'statisticsRankingNeedsDetail',
+  'statisticsRankingDetails',
+  `${html.slice(rankingPreparedStart, rankingPreparedEnd)}
+return { statisticsPreparedRows, statisticsRankedAttorneyCount };`,
+)(
+  () => false,
+  () => [],
+  () => rankingSourceRows.map((row) => ({ ...row })),
+  () => rankingTopic,
+  new Map([
+    ['Matters within the last 2 years', 'matter_count_last_2_years'],
+    ['Matters', 'matter_count'],
+    ['Judgment count', 'judgment_count'],
+  ]),
+  () => rankingUsesDetail,
+  { has: () => rankingUsesDetail },
+);
+const rankingRow = (attorney, bar, recent, matters, allCivil, judgments = 0) => ({
+  Attorney: attorney, 'Bar number': bar, Firm: '',
+  'Matters within the last 2 years': recent, Matters: matters,
+  'All civil matters': allCivil, 'Judgment count': judgments,
+});
+const rankingState = {
+  mode: 'rankings', rankingTopic: 'legal_malpractice', rankingMeasure: 'Matters within the last 2 years',
+  rankingFilter: '', rankingLimit: 0, sort: 'value_desc',
+};
+rankingSourceRows = [
+  rankingRow('ADAMS, A', '100001', 0, 3, 40),
+  rankingRow('BAKER, B', '100002', 2, 2, 10),
+  rankingRow('CLARK, C', '100003', 0, 3, 90),
+  rankingRow('DAVIS, D', '100004', 0, 1, 5),
+];
+const recentRanking = rankingHelpers.statisticsPreparedRows(rankingState);
+assert.deepEqual(recentRanking.rows.map((row) => [row['#'], row.Attorney]), [[1, 'BAKER, B']],
+  'attorneys without matters in the last 2 years must not be ranked, tied for last, by that measure');
+assert.deepEqual(recentRanking.rankedAttorneys, { count: 1, atLeast: false },
+  'the ranked-attorney count should describe the attorneys actually ranked');
+const matterRanking = rankingHelpers.statisticsPreparedRows({ ...rankingState, rankingMeasure: 'Matters' });
+assert.deepEqual(matterRanking.rows.map((row) => [row['#'], row.Attorney]),
+  [[1, 'CLARK, C'], [1, 'ADAMS, A'], [3, 'BAKER, B'], [4, 'DAVIS, D']],
+  'ties should share a competition rank and follow the published order: recent matters, matters, then all civil matters');
+rankingUsesDetail = false;
+rankingSourceRows = Array.from({ length: 3 }, (_, index) => rankingRow(`E${index}`, `20000${index}`, 5 - index, 9, 9));
+assert.deepEqual(
+  rankingHelpers.statisticsRankedAttorneyCount(rankingState, 3, 3),
+  { count: 3, atLeast: true },
+  'a bootstrap page cannot give the exact recent-matter count because the published count includes attorneys with none',
+);
+assert.deepEqual(
+  rankingHelpers.statisticsRankedAttorneyCount(rankingState, 3, 2),
+  { count: 2, atLeast: false },
+  'a bootstrap page that reaches attorneys without recent matters gives the exact recent-matter count',
+);
+assert.deepEqual(
+  rankingHelpers.statisticsRankedAttorneyCount({ ...rankingState, rankingMeasure: 'Matters' }, 3, 3),
+  { count: 4, atLeast: false },
+  'a partial bootstrap page should fall back to the published count when it excludes zeros',
+);
+assert.match(html, /perspectiveSort = isRankings[\s\S]*?\[measure, \.\.\.STATISTICS_RANKING_TIEBREAK_MEASURES\]/,
+  'the datagrid sort should follow the same published tie-break order as the computed ranks');
+assert.doesNotMatch(html, /each distinct case counted once per associated attorney/,
+  'attorney judgment totals count each judgment entry, not each case');
 assert.match(html, /data-sfsc-statistics-style[\s\S]*?psp-tab-settings \{ display: none !important; \}/,
   'Statistics should suppress Perspective\'s redundant native settings toggle');
 assert.match(html, /rt-column-resize \{ display: none !important; \}/,
