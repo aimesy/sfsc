@@ -5725,7 +5725,7 @@
       <button class="hbtn" id="tips-toggle" data-tip-pos="below" data-tip="Toggle tooltips: hover any button or field to see what it does.">? Tips</button>
       <button class="hbtn" id="tentatives-switch-statistics" data-tip-pos="below" data-tip="Open the Statistics workspace.">Statistics</button>
       <button class="hbtn" id="tentatives-switch-cases" data-tip-pos="below" data-tip="Switch to the Case Archive interface.">Case Archive</button>
-      <a class="hbtn hbtn-xref" id="xref-link" href="https://aimesy.github.io/tentatives/" target="_blank" rel="noopener noreferrer" data-tip-pos="below" data-tip="SF Unified Family Court calendars and rulings for other California counties (El Dorado, Contra Costa, Placer, Orange, Santa Clara, Shasta, Solano, etc.) are archived in a sibling repo.">Other Counties</a>
+      <a class="hbtn hbtn-xref" id="xref-link" href="https://tentatives.amyc.us/" target="_blank" rel="noopener noreferrer" data-tip-pos="below" data-tip="SF Unified Family Court calendars and rulings for other California counties (El Dorado, Contra Costa, Placer, Orange, Santa Clara, Shasta, Solano, etc.) are archived in a sibling repo.">Other Counties</a>
       <a class="hbtn" id="repo-link" href="mailto:db@amyc.us?subject=SFSC%20bulk%20access" data-tip-pos="below" data-tip="Contact me at db@amyc.us if you require bulk access.">Bulk access</a>
     </div>
   </div>
@@ -9158,6 +9158,12 @@ function officialCaseUrl(caseNum, row = {}) {
       : 'https://webapps.sftc.org/crimportal/crimportal.dll';
   }
   return `https://webapps.sftc.org/ci/CaseInfo.dll?CaseNum=${encodeURIComponent(caseNum)}`;
+}
+// The case archive module's csCaseRoute is out of reach in this module, so the
+// tentatives viewer builds the same #/case/<number> route itself.
+function csCaseRoute(num) {
+  const caseNumber = String(num || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return '#/case/' + encodeURIComponent(caseNumber);
 }
 function caseNumberLink(caseNum, row = {}) {
   if (!caseNum) return '';
