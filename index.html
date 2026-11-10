@@ -6088,9 +6088,10 @@ async function ensureChartRuntime() {
 
 // ─── Error reporting ────────────────────────────────────────────────────────
 // Every uncaught error and unhandled promise rejection lands in localStorage
-// (capped at 50 entries; oldest evicted) and surfaces as a small bar at the
-// bottom of the page. Click "Report" to open a pre-filled email draft.
-// that's our "error handling system" for a no-backend static site. The
+// (capped at 50 entries; oldest evicted; entries older than a day dropped)
+// and surfaces as a small bar at the bottom of the page, with the time of the
+// latest error. Click "Report" to open a pre-filled email draft.
+// That's our "error handling system" for a no-backend static site. The
 // floor for "automatic" is then "captured the moment it happens, one click
 // to file" rather than "silently logged to the user's console".
 //
@@ -6098,10 +6099,25 @@ async function ensureChartRuntime() {
 // Chart.js parse, etc.) is captured, not lost to a still-empty page.
 const ERROR_LOG_KEY = 'sfsc.errorLog';
 const ERROR_LOG_MAX = 50;
+// The bar is for an error the reader just hit. Without an age limit, an error
+// from a bug fixed months ago stays on the bar in every browser that logged
+// it until someone clicks Dismiss.
+const ERROR_LOG_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 function _readErrorLog() {
-  try { return JSON.parse(localStorage.getItem(ERROR_LOG_KEY) || '[]'); }
+  let log;
+  try { log = JSON.parse(localStorage.getItem(ERROR_LOG_KEY) || '[]'); }
   catch { return []; }
+  if (!Array.isArray(log)) return [];
+  const cutoff = Date.now() - ERROR_LOG_MAX_AGE_MS;
+  const fresh = log.filter((entry) => Number(entry?.t) >= cutoff);
+  if (fresh.length !== log.length) _writeErrorLog(fresh);
+  return fresh;
+}
+function _errorLogTimeLabel(entry) {
+  const time = new Date(Number(entry?.t));
+  if (Number.isNaN(time.getTime())) return '';
+  return time.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
 function _writeErrorLog(arr) {
   try { localStorage.setItem(ERROR_LOG_KEY, JSON.stringify(arr.slice(-ERROR_LOG_MAX))); }
@@ -6148,6 +6164,7 @@ function _renderErrorBanner() {
   const truncated = (last.message || '').slice(0, 160);
   bar.innerHTML =
     `<span style="font-weight:600">⚠ ${log.length} error${log.length !== 1 ? 's' : ''}</span>` +
+    `<span id="err-time" style="white-space:nowrap;opacity:0.8">${escapeHtml(_errorLogTimeLabel(last))}</span>` +
     `<span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeHtml(last.message || '')}">${escapeHtml(truncated)}</span>` +
     `<button id="err-report" style="padding:0.18rem 0.55rem;background:#7a2020;color:white;border:none;border-radius:3px;cursor:pointer;font-size:0.72rem;font-weight:600">Report</button>` +
     `<button id="err-dismiss" style="padding:0.18rem 0.55rem;background:transparent;color:#7a2020;border:1px solid #d8a0a0;border-radius:3px;cursor:pointer;font-size:0.72rem">Dismiss</button>`;
@@ -12083,6 +12100,19 @@ function statisticsSelectedPerspectiveTheme() {
   return statisticsColorIsDark(styles.getPropertyValue('--paper')) ? 'Pro Dark' : 'Pro Light';
 }
 
+// Perspective adds resize() only when it upgrades the element, so the method
+// is missing while the library loads and after a failed load. A resize that
+// fails is a layout nudge lost, never a reason to raise the page's error bar.
+function statisticsResizeViewer(viewer = document.getElementById('statistics-viewer')) {
+  if (typeof viewer?.resize !== 'function') return;
+  try {
+    Promise.resolve(viewer.resize())
+      .catch((error) => console.warn('[sfsc:statistics] resize failed', error));
+  } catch (error) {
+    console.warn('[sfsc:statistics] resize failed', error);
+  }
+}
+
 async function statisticsSyncPerspectiveTheme(restore = true) {
   const viewer = document.getElementById('statistics-viewer');
   if (!viewer) return;
@@ -12091,8 +12121,8 @@ async function statisticsSyncPerspectiveTheme(restore = true) {
   if (theme === statisticsPerspectiveTheme) return;
   statisticsPerspectiveTheme = theme;
   if (restore && statisticsTable) {
-    await viewer.flush();
-    viewer.resize();
+    await viewer.flush?.();
+    statisticsResizeViewer(viewer);
   }
 }
 
@@ -14709,7 +14739,7 @@ async function statisticsApplyControls(applyGeneration = statisticsApplyGenerati
   if (applyGeneration !== statisticsApplyGeneration) return;
   statisticsSetState(completedState);
   statisticsUpdateDataSummary(statisticsControlState);
-  requestAnimationFrame(() => viewer.resize());
+  requestAnimationFrame(() => statisticsResizeViewer(viewer));
 }
 
 function statisticsQueueApply() {
@@ -14966,7 +14996,7 @@ function wireStatisticsWorkspace() {
     clearTimeout(statisticsResizeTimer);
     statisticsResizeTimer = setTimeout(() => {
       const viewer = document.getElementById('statistics-viewer');
-      viewer?.resize?.();
+      statisticsResizeViewer(viewer);
       if (statisticsTable && viewer && !viewer.hidden) {
         statisticsFitPerspectiveDatagrid(viewer)
           .catch((error) => statisticsSetState(error?.message || String(error), true));
@@ -14993,7 +15023,7 @@ function initStatisticsWorkspace() {
   } else {
     statisticsInitPromise.then(() => {
       const viewer = document.getElementById('statistics-viewer');
-      if (viewer && !viewer.hidden) requestAnimationFrame(() => viewer.resize());
+      if (viewer && !viewer.hidden) requestAnimationFrame(() => statisticsResizeViewer(viewer));
     });
   }
   return statisticsInitPromise;

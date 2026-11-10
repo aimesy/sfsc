@@ -1230,16 +1230,75 @@ assert.match(html, /STATISTICS_STORAGE_KEY = 'sfsc\.statistics\.controls\.v9'[\s
   'the explicit Statistics controls should persist locally after live changes');
 assert.match(html, /<perspective-viewer id="statistics-viewer"/,
   'Statistics should render through a single configurable Perspective viewer');
+const statisticsResizeHelper = html.match(/function statisticsResizeViewer\(viewer = document\.getElementById\('statistics-viewer'\)\) \{[\s\S]*?\n\}\n/);
+assert.ok(statisticsResizeHelper, 'Statistics should resize its viewer through one guarded helper');
+assert.doesNotMatch(html.replace(statisticsResizeHelper[0], ''), /viewer\??\.resize\b/,
+  'every Statistics resize should go through statisticsResizeViewer, never a direct viewer.resize call');
 const statisticsResizeCallback = html.match(/statisticsResizeTimer = setTimeout\(\(\) => \{([\s\S]*?)\n    \}, 120\);/);
 assert.ok(statisticsResizeCallback, 'Statistics resize callback should exist');
-const runStatisticsResize = new Function('document', 'statisticsTable', statisticsResizeCallback[1]);
-for (const viewer of [null, {}]) {
-  assert.doesNotThrow(() => runStatisticsResize({ getElementById: () => viewer }, null),
+const statisticsResizeWarnings = [];
+const statisticsResizeConsole = { warn: (...args) => statisticsResizeWarnings.push(args) };
+const runStatisticsResizeSource = new Function('document', 'statisticsTable', 'console',
+  `${statisticsResizeHelper[0]}\n${statisticsResizeCallback[1]}`);
+const runStatisticsResize = (viewer) => runStatisticsResizeSource(
+  { getElementById: () => viewer }, null, statisticsResizeConsole);
+for (const viewer of [null, {}, { resize: 'not a function' }]) {
+  assert.doesNotThrow(() => runStatisticsResize(viewer),
     'resizing during Statistics initialization must tolerate an absent or unupgraded viewer');
 }
+assert.equal(statisticsResizeWarnings.length, 0, 'a viewer that is not ready should be skipped without a warning');
 let statisticsResizeCalls = 0;
-runStatisticsResize({ getElementById: () => ({ resize() { statisticsResizeCalls++; } }) }, null);
+runStatisticsResize({ resize() { statisticsResizeCalls++; } });
 assert.equal(statisticsResizeCalls, 1, 'an initialized Statistics viewer should still resize');
+assert.doesNotThrow(() => runStatisticsResize({ resize() { throw new Error('resize threw'); } }),
+  'a Statistics resize that throws must not reach the page error bar');
+assert.equal(statisticsResizeWarnings.length, 1, 'a Statistics resize that throws should be logged as a warning');
+runStatisticsResize({ resize() { return Promise.reject(new Error('resize rejected')); } });
+await new Promise((resolve) => setImmediate(resolve));
+assert.equal(statisticsResizeWarnings.length, 2,
+  'a Statistics resize that rejects should be logged as a warning, not left as an unhandled rejection');
+
+const errorLogSource = html.match(/const ERROR_LOG_KEY = 'sfsc\.errorLog';[\s\S]*?\n(?=function _logError\()/);
+assert.ok(errorLogSource, 'the error log helpers should precede _logError');
+const ERROR_LOG_TEST_NOW = Date.UTC(2026, 10, 9, 12, 0, 0);
+class ErrorLogTestDate extends Date {
+  static now() { return ERROR_LOG_TEST_NOW; }
+}
+function makeErrorLog(stored) {
+  const writes = [];
+  const state = { value: stored };
+  const localStorage = {
+    getItem: () => state.value,
+    setItem: (key, value) => { writes.push([key, value]); state.value = value; },
+  };
+  const api = new Function('localStorage', 'Date',
+    `${errorLogSource[0]}\nreturn { read: _readErrorLog, label: _errorLogTimeLabel, maxAge: ERROR_LOG_MAX_AGE_MS, key: ERROR_LOG_KEY };`,
+  )(localStorage, ErrorLogTestDate);
+  return { ...api, writes, state };
+}
+const errorLogHour = 60 * 60 * 1000;
+const staleError = { t: ERROR_LOG_TEST_NOW - 25 * errorLogHour, message: 'Uncaught TypeError: viewer?.resize is not a function' };
+const freshError = { t: ERROR_LOG_TEST_NOW - errorLogHour, message: 'Uncaught Error: recent' };
+const mixedErrorLog = makeErrorLog(JSON.stringify([staleError, freshError]));
+assert.equal(mixedErrorLog.maxAge, 24 * errorLogHour, 'error log entries should expire after one day');
+assert.deepEqual(mixedErrorLog.read(), [freshError],
+  'an error logged more than a day ago must not come back on the error bar');
+assert.deepEqual(mixedErrorLog.writes, [[mixedErrorLog.key, JSON.stringify([freshError])]],
+  'expired errors should be removed from storage, not only hidden');
+const staleOnlyErrorLog = makeErrorLog(JSON.stringify([staleError]));
+assert.deepEqual(staleOnlyErrorLog.read(), [], 'a log holding only expired errors should read as empty');
+assert.equal(staleOnlyErrorLog.state.value, '[]', 'a log holding only expired errors should be emptied in storage');
+const freshOnlyErrorLog = makeErrorLog(JSON.stringify([freshError]));
+assert.deepEqual(freshOnlyErrorLog.read(), [freshError], 'a recent error should stay on the error bar');
+assert.equal(freshOnlyErrorLog.writes.length, 0, 'reading a log with no expired errors should not rewrite storage');
+for (const stored of [null, 'not json', '{"t":1}', '"text"', JSON.stringify([{ message: 'no time' }, null])]) {
+  assert.deepEqual(makeErrorLog(stored).read(), [],
+    `error log content ${stored} should read as an empty log`);
+}
+assert.ok(mixedErrorLog.label(freshError).length > 0, 'the error bar should be able to show when an error happened');
+assert.equal(mixedErrorLog.label({}), '', 'an error without a time should show no time label');
+assert.match(html, /id="err-time"[^`]*\$\{escapeHtml\(_errorLogTimeLabel\(last\)\)\}/,
+  'the error bar should show the time of the latest error');
 assert.match(html, /STATISTICS_DEFAULT_STATE[\s\S]*?mode: 'aggregates'[\s\S]*?dataset: 'case_categories'[\s\S]*?aggregateMeasure: 'Cases'[\s\S]*?rankingTopic: 'all_matters'[\s\S]*?rankingMeasure: 'Matters within the last 2 years'[\s\S]*?view: 'Datagrid'[\s\S]*?sort: 'value_desc'/,
   'Statistics should open on Case categories and default attorney rankings to all matters in the exact two-year window');
 assert.match(html, /id="statistics-dataset"[\s\S]*?id="statistics-measure"[\s\S]*?id="statistics-view"[\s\S]*?id="statistics-sort"[\s\S]*?id="statistics-limit"[\s\S]*?id="statistics-filter"/,
