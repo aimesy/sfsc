@@ -71,4 +71,39 @@ function harness() {
   assert.deepEqual(state.writes, []);
 }
 
+const searchStart = html.indexOf('  async function runSearch() {');
+const searchEnd = html.indexOf('\n  // Debounced input.', searchStart);
+assert.ok(searchStart >= 0 && searchEnd > searchStart, 'search helper must be present');
+function searchHarness() {
+  return new Function(`
+    let activeSearchSeq = 0, caseSearchSeq = 0, scope = 'cases';
+    let screen = '', rejectSearch;
+    const searchEl = { value: 'CGC26111' }, csWrite = () => {}, csEnc = encodeURIComponent;
+    const parseCaseQuery = q => ({ q, clauses: [] }), activeCaseSearchFilters = () => [];
+    const runCaseSearch = () => new Promise((resolve, reject) => { rejectSearch = reject; });
+    const scheduleCaseSearchHistoryCapture = () => {};
+    const showError = message => { screen = message; };
+    ${html.slice(searchStart, searchEnd)}
+    return { runSearch, fail: () => rejectSearch(new Error('directory outage')),
+      navigate: () => { scope = 'attorneys'; screen = 'Current attorney results'; },
+      screen: () => screen };
+  `)();
+}
+{
+  const state = searchHarness();
+  const searching = state.runSearch();
+  state.fail();
+  await searching;
+  assert.match(state.screen(), /Could not search archived cases: directory outage/,
+    'a current directory failure must be shown instead of zero matches');
+}
+{
+  const state = searchHarness();
+  const searching = state.runSearch();
+  state.navigate();
+  state.fail();
+  await searching;
+  assert.equal(state.screen(), 'Current attorney results', 'a stale search failure must not overwrite the current scope');
+}
+
 console.log('case route race checks passed');

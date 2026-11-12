@@ -16614,6 +16614,7 @@ import {
     const limit = Math.max(1, Number(opts.limit) || CASE_SEARCH_RESULT_LIMIT);
     await loadCaseDirectory();
     if (!stillCurrent()) return { rows: [], capped: false, cancelled: true };
+    if (caseDirectoryError) throw new Error(caseDirectoryError);
     if (!caseDirectory?.prefixes?.length) return { rows: [], capped: false };
     const caseNumberHint = join === 'and'
       ? (clauses.find((clause) => clause.field === 'case_number'
@@ -16630,13 +16631,17 @@ import {
       prefixEntries = exact;
     }
     const matches = [];
+    let directoryError = null;
     const prefixManifests = await Promise.all(prefixEntries.map(async (prefixEntry) => {
       try {
         return await loadCaseDirectoryPrefix(prefixEntry);
-      } catch {
+      } catch (error) {
+        directoryError ||= error;
         return null;
       }
     }));
+    if (!stillCurrent()) return { rows: [], capped: false, cancelled: true };
+    if (directoryError) throw directoryError;
     const shardEntries = [];
     for (const prefixManifest of prefixManifests) {
       if (!prefixManifest) continue;
@@ -16657,13 +16662,14 @@ import {
     const workerCount = Math.min(shardEntries.length, queryPrefix ? 4 : 12);
     let nextShard = 0;
     async function searchNextShard() {
-      while (stillCurrent() && matches.length <= limit && nextShard < shardEntries.length) {
+      while (stillCurrent() && !directoryError && matches.length <= limit && nextShard < shardEntries.length) {
         const yearEntry = shardEntries[nextShard++];
         let rows;
         try {
           rows = await loadCaseDirectoryShard(yearEntry.path);
-        } catch {
-          continue;
+        } catch (error) {
+          directoryError ||= error;
+          return;
         }
         for (const row of rows) {
           if (rawNeedle && !caseIndexMatches(row, rawNeedle)) continue;
@@ -16678,6 +16684,7 @@ import {
     }
     await Promise.all(Array.from({ length: workerCount }, searchNextShard));
     if (!stillCurrent()) return { rows: [], capped: false, cancelled: true };
+    if (directoryError) throw directoryError;
     const capped = matches.length > limit;
     const rows = matches.slice(0, limit).sort((a, b) => csCaseNumericSort(b) - csCaseNumericSort(a)
       || String(b.case_number || '').localeCompare(String(a.case_number || '')));
@@ -20708,7 +20715,9 @@ import {
   async function hydrateCaseDirectoryYear(yearDetails, yearEntry) {
     if (!yearDetails || yearDetails.dataset.yearHydrated === '1') return;
     yearDetails.dataset.yearHydrated = '1';
+    yearDetails.querySelector('[data-case-directory-year-load]')?.remove();
     const body = el('div', 'cs-hint', 'Loading cases...');
+    body.setAttribute('data-case-directory-year-load', '1');
     yearDetails.appendChild(body);
     try {
       const rows = await loadCaseDirectoryShard(yearEntry.path);
@@ -20720,6 +20729,7 @@ import {
       if (gcb) gcb._members = selectableCaseNumbers(rows);
       csUpdateSelectionUi();
     } catch (e) {
+      delete yearDetails.dataset.yearHydrated;
       body.className = 'cs-error';
       body.textContent = 'Could not load those cases: ' + (e.message || String(e)) + '.';
     }
@@ -20752,6 +20762,7 @@ import {
         body.appendChild(yDetails);
       }
     } catch (e) {
+      delete prefixDetails.dataset.prefixHydrated;
       if (body) body.innerHTML = `<div class="cs-error">Could not load that prefix manifest: ${esc(e.message || String(e))}.</div>`;
     }
   }
@@ -30511,7 +30522,13 @@ import {
       if (litigantsError) { showError('Could not load litigants (data/litigants.json): ' + litigantsError + '.'); return; }
       if (!q) { await renderLitigantDirectoryBrowse({ stillCurrent: searchCurrent }); return; }
       if (looksLikeCaseNumberQuery(q)) {
-        const rows = await searchCaseDirectory(startText, ENTITY_DIRECTORY_RESULT_LIMIT);
+        let rows;
+        try {
+          rows = await searchCaseDirectory(startText, ENTITY_DIRECTORY_RESULT_LIMIT);
+        } catch (error) {
+          if (searchCurrent()) showError('Could not search archived cases: ' + (error.message || String(error)) + '.');
+          return;
+        }
         if (!searchCurrent()) return;
         renderCaseResults(rows, rows.length
           ? `${rows.length.toLocaleString()} compact directory case${rows.length === 1 ? '' : 's'} matching "${startText}".`
@@ -30642,10 +30659,14 @@ import {
     // from:/to:/on:…) become clauses + a filing-year bound, merged with any
     // Advanced filters; the leftover words stay a plain title/party/number match.
     const parsed = parseCaseQuery(csQ);
-    await runCaseSearch(parsed.q, parsed.clauses.concat(activeCaseSearchFilters()), {
-      yearMin: parsed.yearMin, yearMax: parsed.yearMax, searchSeq,
-    });
-    scheduleCaseSearchHistoryCapture();
+    try {
+      await runCaseSearch(parsed.q, parsed.clauses.concat(activeCaseSearchFilters()), {
+        yearMin: parsed.yearMin, yearMax: parsed.yearMax, searchSeq,
+      });
+      if (searchCurrent()) scheduleCaseSearchHistoryCapture();
+    } catch (error) {
+      if (searchCurrent()) showError('Could not search archived cases: ' + (error.message || String(error)) + '.');
+    }
   }
 
   // Debounced input.
