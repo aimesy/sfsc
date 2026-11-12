@@ -224,6 +224,8 @@ jobs:
           node scripts/test_viewer_ocr.mjs
           node scripts/test_data_session.mjs
           node scripts/test_tentative_viewer.mjs
+          node scripts/test_case_route_races.mjs
+          node scripts/test_case_load_recovery.mjs
       - name: Test the site Worker and its asset preparation
         run: |
           node scripts/test_site_worker.mjs
