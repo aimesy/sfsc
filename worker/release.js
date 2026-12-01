@@ -21,6 +21,7 @@
 // The cache sits in front of each entrypoint, so the gateway must stay
 // uncached or a cache hit would skip the origin check and the rate limit.
 
+import { archivedDocketCaseNumber, privateCaseStatusReviewSource, readCaseStatusReview } from "./case-status-review.js";
 import { addressKey, chargeDocument, checkSessionAccess, hasSession, readSession, startSession } from "./gate.js";
 import { privateJudgmentSource, serveJudgmentRecord } from "./judgment-record.js";
 import { privateOcrSource, serveOcrRecord } from "./ocr-record.js";
@@ -116,7 +117,7 @@ export const OPEN_PATHS = ["/master/archive/case-directory/manifest.json", "/mas
 // shards are denied; private range indexes are reachable only inside Release.
 const SHA256_NAME = /^([0-9a-f]{64})\.(?:pdf|json)$/;
 export function documentKey(target) {
-  if (target?.kind === "judgment") return `case:${target.caseNumber}`;
+  if (target?.kind === "judgment" || target?.kind === "case_status_review") return `case:${target.caseNumber}`;
   if (target?.kind === "ocr") return `doc:${target.sha}`;
   if (target?.kind === "asset") {
     const named = SHA256_NAME.exec(target.name);
@@ -158,6 +159,8 @@ export function route(pathname) {
   if (!m) return null;
   const [, ref, path] = m;
   if (!(SHA.test(ref) || ref === BRANCH)) return null;
+  const review = /^data\/case-status-reviews\/cases\/([A-Z0-9]{3,64})\.json$/.exec(path);
+  if (review) return {kind: "case_status_review", ref, caseNumber: review[1]};
   const judgment = /^data\/judgments\/cases\/([A-Z0-9]{1,64})\.json$/.exec(path);
   if (judgment) return {kind: "judgment", ref, caseNumber: judgment[1]};
   const ocr = /^data\/ocr-records\/([0-9a-f]{64})\.json$/.exec(path);
@@ -490,7 +493,8 @@ async function historyResponse(target, env, fetchImpl) {
 export async function handleRelease(request, env, fetchImpl = fetch, lookup = async () => undefined, loadPrivate) {
   const url = new URL(request.url);
 
-  const privateSource = privateJudgmentSource(url.pathname) || privateOcrSource(url.pathname);
+  const privateSource = privateJudgmentSource(url.pathname) || privateOcrSource(url.pathname)
+    || privateCaseStatusReviewSource(url.pathname);
   if (privateSource) {
     const headers = privateSource.range ? {Range: privateSource.range} : {};
     if (privateSource.kind === "asset") {
@@ -516,6 +520,12 @@ export async function handleRelease(request, env, fetchImpl = fetch, lookup = as
   const privateFetch = loadPrivate || ((req) => handleRelease(req, env, fetchImpl, lookup));
   if (target.kind === "judgment") return serveJudgmentRecord(request, target, privateFetch);
   if (target.kind === "ocr") return serveOcrRecord(request, target, privateFetch);
+  if (target.kind === "case_status_review") {
+    const review = await readCaseStatusReview(request, target.ref, target.caseNumber, privateFetch);
+    if (!review || review.status !== "unknown") return plain(404, "Not found\n");
+    const response = json(200, { case_number: target.caseNumber, review }, SHA.test(target.ref) ? IMMUTABLE : MASTER);
+    return request.method === "HEAD" ? new Response(null, response) : response;
+  }
 
   if (target.kind === "ref") {
     let res;
@@ -552,6 +562,24 @@ export async function handleRelease(request, env, fetchImpl = fetch, lookup = as
     });
   } catch {
     return plain(502, "GitHub unreachable.\n");
+  }
+  const caseNumber = archivedDocketCaseNumber(target.path);
+  if (res.ok && !range && caseNumber && request.method === "GET") {
+    const review = await readCaseStatusReview(request, target.ref, caseNumber, privateFetch);
+    if (review) {
+      try {
+        const record = await res.clone().json();
+        const actual = String(record.case_number || record.CASE_NUMBER || record.caseNum || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+        const unavailable = record.unavailable_reason || /^(?:unavailable|restricted|sealed|confidential|not_found)$/i.test(record.status || "");
+        if (actual === caseNumber && (!unavailable || review.status === "unknown")) {
+          res = new Response(JSON.stringify({ ...record, case_status_review: review }), {
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+      } catch {
+        // The archived response remains available if review data cannot be merged.
+      }
+    }
   }
   return fileResponse(res, target.path, SHA.test(target.ref) ? IMMUTABLE : MASTER, request.method);
 }

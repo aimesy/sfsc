@@ -1,3 +1,4 @@
+import { applyCaseStatusReview, loadCaseStatusReview } from './case-status-review.js?v=20261201';
 let CRIMINAL_CHARGE_TITLE_LOOKUP = { titles: {} };
 let CRIMINAL_STATUTE_CURRENT_VERSION_LOOKUP = { sections: {} };
 let criminalLookupPromise = null;
@@ -838,6 +839,10 @@ const SFSC_DATA_BRANCH = 'master';
 const SFSC_DATA_RAW_BASE = `https://sfsc-data.amyc.us/${SFSC_DATA_BRANCH}/`;
 // Case JSON is omitted from the site build; request the data Worker directly.
 const CASE_JSON_ROOTS = [SFSC_DATA_RAW_BASE];
+
+export function fetchCaseStatusReview(caseNumber) {
+  return loadCaseStatusReview(caseNumber, SFSC_DATA_RAW_BASE);
+}
 const caseStatusRecordCache = new Map();
 const caseStatusFetchCache = new Map();
 let caseStatusUiInstalled = false;
@@ -1306,7 +1311,7 @@ function evidencePendingCaseStatusSummary(rec = {}) {
 export function caseStatusSummary(rec = {}, opts = {}) {
   // Outcome classification is asynchronous and comes from the canonical
   // judgment shard. This synchronous base exposes only captured metadata.
-  return evidencePendingCaseStatusSummary(rec);
+  return applyCaseStatusReview(rec, evidencePendingCaseStatusSummary(rec));
 }
 
 function statusValueHtml(value, detail = '') {
@@ -1317,11 +1322,24 @@ function statusValueHtml(value, detail = '') {
     : safeValue;
 }
 
+function statusReviewDetail(summary) {
+  const review = summary.status_review;
+  if (!review) return '';
+  return [
+    review.reviewed_at ? `Reviewed ${review.reviewed_at}` : '',
+    review.scope ? `Scope: ${review.scope}` : '',
+    review.filing_id ? `Court filing ${review.filing_id}` : '',
+  ].filter(Boolean).join(' · ');
+}
+
 function statusTableRows(summary) {
   const warning = summary.scan_warning;
+  const review = summary.status_review;
+  const reviewRow = review ? [['archived_status_review', review.label, statusReviewDetail(summary)]] : [];
   if (summary.status_domain === 'criminal') {
     return [
       ['case_status', summary.status_label, summary.status_detail],
+      ...reviewRow,
       ['criminal_roa', `${summary.criminal_roa_count || 0} ROA row${summary.criminal_roa_count === 1 ? '' : 's'}`, summary.signals?.criminalCurrent?.snippet || ''],
       ['documents', summary.criminal_document_label || 'No documents recorded', summary.criminal_document_count ? '' : 'The criminal portal exposes no document rows for this case.'],
       ['canonical_outcome', summary.has_disposition_evidence ? summary.finality_label : 'Unknown / no final disposition detected', summary.signals?.canonicalDisposition?.source_text || ''],
@@ -1330,6 +1348,7 @@ function statusTableRows(summary) {
   }
   return [
     ['case_status', summary.status_label, summary.status_detail],
+    ...reviewRow,
     ['canonical_outcome', summary.no_data ? 'No data' : summary.finality_label, summary.no_data ? '' : (summary.signals?.canonicalDisposition?.source_text || '')],
     ['whole_case_closure', summary.whole_case_terminated ? 'Established by canonical evidence' : 'Not established', summary.case_closure_basis || 'A domain, party, claim, petition, count, or issue disposition is not silently promoted to whole-case closure.'],
     ['disposition_domains', (summary.disposition_domains || []).join('; ') || 'none recorded', 'Canonical observed outcome domains.'],
@@ -1382,11 +1401,18 @@ function unavailableNotice(text) {
 
 function statusDossierHtml(summary) {
   const warning = summary.scan_warning;
+  const review = summary.status_review;
+  const reviewDetail = statusReviewDetail(summary);
+  const reviewLine = review
+    ? `<div class="cs-case-status-detail" data-case-status-review="${htmlEscape(review.status)}">${htmlEscape([review.label !== summary.status_label ? review.label : '', reviewDetail].filter(Boolean).join(' · '))}</div>`
+    : '';
+
   if (summary.status_domain === 'criminal') {
     return `<div class="cs-case-status-card${warning ? ' is-warning' : ''}" data-case-status-ui="dossier">`
       + `<div class="cs-case-status-kicker">Status</div>`
       + `<div class="cs-case-status-main">${summary.status_label_html || htmlEscape(summary.status_label)}</div>`
       + `<div class="cs-case-status-detail">${htmlEscape(summary.status_detail)}</div>`
+      + reviewLine
       + `<div class="cs-case-status-grid">`
       + `<span><b>ROA</b>${htmlEscape(`${summary.criminal_roa_count || 0} row${summary.criminal_roa_count === 1 ? '' : 's'}`)}</span>`
       + `<span><b>Documents</b>${htmlEscape(summary.criminal_document_label || 'No documents recorded')}</span>`
@@ -1403,6 +1429,7 @@ function statusDossierHtml(summary) {
     + `<div class="cs-case-status-kicker">Status</div>`
     + `<div class="cs-case-status-main">${summary.status_label_html || htmlEscape(summary.status_label)}</div>`
     + `<div class="cs-case-status-detail">${htmlEscape(summary.status_detail)}</div>`
+    + reviewLine
     + `<div class="cs-case-status-grid">`
     + `<span><b>Outcome evidence</b>${htmlEscape(finality)}</span>`
     + `<span><b>Whole-case closure</b>${htmlEscape(summary.whole_case_terminated ? 'established' : 'not established')}</span>`
@@ -1599,6 +1626,8 @@ function decorateCaseInfo(workspace, summary) {
   const sig = [
     mode,
     summary.case_status,
+    summary.status_label,
+    summary.status_review?.reviewed_at || '',
     summary.final_disposition_date,
     summary.appeal_status,
     summary.appeal_deadline,
@@ -1629,6 +1658,7 @@ async function applyCaseStatusUi() {
 
 export function applyCanonicalCaseStatus(rec, summary) {
   if (!rec || !summary || typeof summary !== 'object') return;
+  summary = applyCaseStatusReview(rec, summary);
   rec.case_status_summary = summary;
   cacheCaseStatusRecord(rec);
   if (typeof document === 'undefined') return;

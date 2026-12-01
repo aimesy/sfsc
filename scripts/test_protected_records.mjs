@@ -59,3 +59,35 @@ const load=(payload,source,seen=[])=>async req=>{seen.push(new URL(req.url).path
   }
 }
 console.log('Protected record range and bulk-denial checks passed');
+
+{
+  const { handleRelease } = await import('../worker/release.js');
+  const caseNumber = 'CGC24619712';
+  const restrictedCase = 'CUD32609370';
+  const endpoint = 'https://sfsc-data.amyc.us';
+  const review = { status: 'settled', label: 'Settlement reported', filing_id: '10530796' };
+  const restrictedReview = { status: 'unknown', label: 'Public viewing restricted' };
+  const docket = { case_number: caseNumber, docket_entries: [{ doc_id: '10530796', description: 'Notice of settlement' }] };
+  const fetchImpl = async (url) => {
+    const path = new URL(url).pathname;
+    if (path.endsWith('/case-status-reviews/712.json')) {
+      return Response.json({ schema_version: 1, reviewed_at: '2026-12-01', cases: { [caseNumber]: review } });
+    }
+    if (path.endsWith('/case-status-reviews/370.json')) {
+      return Response.json({ schema_version: 1, reviewed_at: '2026-12-01', cases: { [restrictedCase]: restrictedReview } });
+    }
+    if (path.endsWith(`/${caseNumber}.json`)) return Response.json(docket);
+    return new Response(null, { status: 404 });
+  };
+  const get = (path) => handleRelease(new Request(endpoint + path), {}, fetchImpl);
+  const actual = await get(`/master/archive/cases/CGC/24/${caseNumber}.json`);
+  assert.deepEqual(await actual.json(), { ...docket, case_status_review: { ...review, reviewed_at: '2026-12-01' } });
+  const fallbackPath = `/master/data/case-status-reviews/cases/${restrictedCase}.json`;
+  assert.equal(documentKey(route(fallbackPath)), `case:${restrictedCase}`);
+  assert.deepEqual(await (await get(fallbackPath)).json(), {
+    case_number: restrictedCase, review: { ...restrictedReview, reviewed_at: '2026-12-01' },
+  });
+  assert.equal((await get(`/master/data/case-status-reviews/cases/${caseNumber}.json`)).status, 404);
+  assert.equal(route('/master/archive/case-status-reviews/712.json'), null);
+  assert.equal(route('/_case-status-review/master/712.json'), null);
+}

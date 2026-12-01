@@ -15056,6 +15056,7 @@ import {
   normalizeCaseFacts,
   caseStatusSummary,
   applyCanonicalCaseStatus,
+  fetchCaseStatusReview,
   caseParties,
   caseAttorneys,
   caseRepresentationEdges,
@@ -15067,7 +15068,7 @@ import {
   documentHasArchivedBytes,
   normalizeCaseVersionHistory,
   isCriminalCaseRecord,
-} from './assets/js/case-data.js?v=20261003-data-worker';
+} from './assets/js/case-data.js?v=20261201-case-review';
 import {
   caseDirectoryCapturedCount,
   caseDirectoryDiscoveredCount,
@@ -21166,6 +21167,10 @@ import {
     let rec;
     try {
       rec = await loadCase(caseNumber);
+      if (rec.directory_fallback && !rec.case_status_review) {
+        const review = await fetchCaseStatusReview(caseNumber).catch(() => null);
+        if (review?.status === 'unknown') rec = { ...rec, case_status_review: review };
+      }
     } catch (e) {
       if (opts.routeSeq && opts.routeSeq !== csRouteApplySeq) return null;
       showError(`Could not load case ${caseNumber} (archive/cases/${csSafeName(caseNumber)}.json): ${e.message}.`);
