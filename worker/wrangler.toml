@@ -26,16 +26,18 @@ head_sampling_rate = 1
 ALLOWED_ORIGINS = "https://sfsc.amyc.us"
 # The amyc.us home page, allowed by Origin on HOME_PATHS in release.js only.
 HOME_ORIGINS = "https://amyc.us"
-# "true" refuses data requests that carry no session from the Turnstile check;
-# anything else serves them and only reports the state in X-SFSC-Data-Session.
+# Without a viewer crawl threshold this falls back to requiring sessions.
 REQUIRE_SESSION = "true"
+# Distinct non-aggregate records across both hosts in a rolling window.
+VIEWER_CRAWL_THRESHOLD = "1000"
+VIEWER_CRAWL_WINDOW_SECONDS = "600"
 # The browser check and document limits (worker/gate.js, the same file in
 # every data Worker; TURNSTILE-SPEC.md). Every number is here; gate.js has
 # the same values as defaults. A "document" is what release.js documentKey()
 # names; index files never count. Counts key on the browser ID cookie, the
 # address only backs them up.
 # Sessions and the browser ID cookie, in seconds.
-SESSION_SECONDS = "43200"
+SESSION_SECONDS = "600"
 TRUSTED_SESSION_SECONDS = "2592000"
 BROWSER_ID_SECONDS = "34560000"
 # Distinct documents each passed check allows; then a visible check gives
@@ -106,6 +108,14 @@ type = "worker"
   enabled = true
 
 [exports.DailyQuota]
+type = "durable-object"
+storage = "sqlite"
+
+[[durable_objects.bindings]]
+name = "VIEWER_CRAWL"
+class_name = "ViewerCrawl"
+
+[exports.ViewerCrawl]
 type = "durable-object"
 storage = "sqlite"
 

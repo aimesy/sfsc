@@ -3,6 +3,7 @@
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import { handleGateway, handleRelease } from "./release.js";
 import { durableCounters, quotaMethods, storeAlarm } from "./gate.js";
+import { recordViewerCrawl } from "./viewer-crawl.js";
 
 // Cached (wrangler.toml [exports.Release.cache]): one file from GitHub.
 export class Release extends WorkerEntrypoint {
@@ -37,6 +38,14 @@ export class DailyQuota extends DurableObject {
   sessionGate(args) { return this.methods.sessionGate(args); }
   trip(args) { return this.methods.trip(args); }
   alarm() { return storeAlarm(this.ctx.storage); }
+}
+
+// The site and data Workers share an address's browsing window.
+export class ViewerCrawl extends DurableObject {
+  record(args) {
+    return this.ctx.blockConcurrencyWhile(() => recordViewerCrawl(this.ctx.storage, args));
+  }
+  alarm() { return this.ctx.storage.deleteAll(); }
 }
 
 // Not cached (wrangler.toml [exports.default.cache]): origin check, flood

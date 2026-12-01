@@ -15,15 +15,13 @@
 // larger data file gzipped as <path>.gz (scripts/prepare_worker_assets.mjs);
 // a request for <path> is answered from <path>.gz with Content-Encoding: gzip.
 //
-// The same browser check and document limits as the data Workers apply to
-// every data path (gate.js, the file every data Worker carries; TURNSTILE-
-// SPEC.md): the viewer passes Turnstile and posts the token to /session
-// (wrangler.toml run_worker_first), and each case's docket counts as a
-// document. This file keeps no Workers-only imports, so
+// Both SFSC hosts share the viewer crawl counter. This file keeps no
+// Workers-only imports, so
 // scripts/test_site_worker.mjs can run it under Node with a stub ASSETS
 // binding; worker.js, the Worker's main module, adds the DailyQuota class.
 
 import { addressKey, chargeDocument, checkSessionAccess, durableCounters, hasSession, readSession, startSession } from "./gate.js";
+import { checkViewerCrawl, viewerCrawlEnabled } from "../worker/viewer-crawl.js";
 import { TENTATIVE_INTERNAL, TENTATIVE_RECORD, tentativeRecordKey, serveTentativeRecord } from "./tentative-record.js";
 
 // Data routes gated below; run_worker_first=true also checks escaped aliases.
@@ -42,17 +40,9 @@ export const GATE = {
   sessionHeader: "X-SFSC-Session",
   viewer: "https://sfsc.amyc.us",
 };
-// Open summary files skip the session check (they still need an allowed
-// caller and pass the flood guard). Only aggregate files are open: what the
-// amyc.us home page reads, and facets that hold only labels and counts by
-// judge, courtroom, status and outcome, plus the profile metrics manifest
-// (shard names and counts). Each was walked key by key on October 4, 2026.
-// Anything with records about a named or identifiable person needs a session,
-// even when IDs are hashed: the attorney rankings and their topic files, the
-// profile metrics shards (judges, attorneys, litigants), /judges.json (the
-// roster, with pro tem attorneys), and the case and clerk category files,
-// whose labels can name a party, a trust or a trustee. Exact paths only,
-// never a prefix or a pattern. Only HOME_PATHS get CORS for the home page.
+// Exact aggregate paths skip the browser check and the viewer crawl counter.
+// They still require an allowed caller and pass the burst rate limit. Only
+// HOME_PATHS may be read from the amyc.us home page.
 export const OPEN_PATHS = [
   ...HOME_PATHS,
   "/data/judge-facet.json",
@@ -269,11 +259,20 @@ export async function handleSite(request, env, { counters, fetchImpl = fetch, no
   const open = isOpenPath(url.pathname);
   const docKey = open ? null : documentKey(url.pathname);
   const session = await readSession(request, env, address, now, cfg);
-  if (!open && !hasSession(session) && env.REQUIRE_SESSION === "true") {
+  const crawl = !open && viewerCrawlEnabled(env);
+  if (crawl) {
+    const refusal = await checkViewerCrawl(env, {
+      namespace: env.VIEWER_CRAWL, address, key: docKey || `site:${url.pathname}`, session, cors, cfg, now,
+    });
+    if (refusal) {
+      record({ kind: "site", document: Boolean(docKey), session: session.state, outcome: "rapid browsing" });
+      return refusal;
+    }
+  } else if (!open && !hasSession(session) && env.REQUIRE_SESSION === "true") {
     record({ kind: "site", document: Boolean(docKey), session: session.state, outcome: "no session" });
     return plain(401, `Open the viewer at ${GATE.viewer}; it checks your browser first.\n`, { ...cors, [GATE.sessionHeader]: session.state });
   }
-  if (!open) {
+  if (!open && !crawl) {
     const refused = await checkSessionAccess(env, {session, cors, cfg, counters, now});
     if (refused) return refused;
   }
@@ -282,7 +281,7 @@ export async function handleSite(request, env, { counters, fetchImpl = fetch, no
     : await dataAsset(request, env, url, home);
   let outcome = open ? "open" : "index";
   // A docket the build does not hold is a 404 and never counts.
-  if (docKey && counters && res.status !== 404) {
+  if (!crawl && docKey && counters && res.status !== 404) {
     const charged = await chargeDocument(env, { session, address, key: docKey, cors, cfg, counters, now });
     outcome = charged.outcome;
     if (charged.refusal) {

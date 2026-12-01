@@ -23,6 +23,7 @@
 
 import { archivedDocketCaseNumber, privateCaseStatusReviewSource, readCaseStatusReview } from "./case-status-review.js";
 import { addressKey, chargeDocument, checkSessionAccess, hasSession, readSession, startSession } from "./gate.js";
+import { checkViewerCrawl, viewerCrawlEnabled } from "./viewer-crawl.js";
 import { privateJudgmentSource, serveJudgmentRecord } from "./judgment-record.js";
 import { privateOcrSource, serveOcrRecord } from "./ocr-record.js";
 
@@ -290,16 +291,25 @@ export async function handleGateway(request, env, deps = {}) {
   const open = OPEN_PATHS.includes(url.pathname);
   const docKey = open ? null : documentKey(target);
   const session = await readSession(request, env, address, now, cfg);
-  if (!open && !hasSession(session) && env.REQUIRE_SESSION === "true") {
+  const crawl = !open && viewerCrawlEnabled(env);
+  if (crawl) {
+    const refusal = await checkViewerCrawl(env, {
+      namespace: env.VIEWER_CRAWL, address, key: docKey || `data:${target.kind}:${target.path || ""}`, session, cors, cfg, now,
+    });
+    if (refusal) {
+      record({ kind: target.kind, document: Boolean(docKey), session: session.state, outcome: "rapid browsing" });
+      return refusal;
+    }
+  } else if (!open && !hasSession(session) && env.REQUIRE_SESSION === "true") {
     record({ kind: target.kind, document: Boolean(docKey), session: session.state, outcome: "no session" });
     return plain(401, `Open the viewer at ${GATE.viewer}; it checks your browser first.\n`, { ...cors, [GATE.sessionHeader]: session.state });
   }
-  if (!open) {
+  if (!open && !crawl) {
     const refusal = await checkSessionAccess(env, {session, cors, cfg, counters, now});
     if (refusal) return refusal;
   }
   let outcome = open ? "open" : "index";
-  if (docKey && counters) {
+  if (!crawl && docKey && counters) {
     const charged = await chargeDocument(env, { session, address, key: docKey, cors, cfg, counters, now });
     outcome = charged.outcome;
     if (charged.refusal) {

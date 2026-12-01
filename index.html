@@ -6035,10 +6035,10 @@
 // the site Worker for same origin data paths and sfsc-data.amyc.us for
 // dockets, documents and the data repository. Each keeps its own session;
 // every fetch() to their data goes through assets/js/data-session.js, which
-// passes Turnstile first, sends the cookie, starts a new session once after a
+// sends any session cookie and starts a human check once after a
 // 401, and throws the Worker's own message for a refusal. This module runs
 // before the viewer's modules below.
-import { createDataSession, installFetchGuard } from './assets/js/data-session.js?v=20261004-widget-lifecycle';
+import { createDataSession, installFetchGuard } from './assets/js/data-session.js?v=20261201-crawl-window';
 const SITE_DATA_PATH = /^\/(?:data|archive)\/|^\/judges\.json$/;
 const checking = (on) => {
   const sync = document.getElementById('cs-sync');
@@ -6050,10 +6050,11 @@ const checking = (on) => {
     sync.textContent = sync.dataset.beforeCheck || '';
   }
 };
-const dataSession = createDataSession({ root: 'https://sfsc-data.amyc.us/', onCheck: checking });
+const dataSession = createDataSession({ root: 'https://sfsc-data.amyc.us/', challengeOnDemand: true, onCheck: checking });
 const siteSession = createDataSession({
   root: `${location.origin}/`,
   match: (url) => SITE_DATA_PATH.test(new URL(url).pathname),
+  challengeOnDemand: true,
   onCheck: checking,
 });
 installFetchGuard([dataSession, siteSession]);

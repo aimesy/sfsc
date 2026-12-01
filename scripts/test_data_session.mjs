@@ -9,7 +9,7 @@ const site = 'https://sfsc.amyc.us/';
 const data = 'https://sfsc-data.amyc.us/';
 let scenario = 0;
 
-async function browser({refuseRender = false} = {}) {
+async function browser({refuseRender = false, allowAnonymous = false} = {}) {
   let renderRefused = refuseRender;
   const slots = new Map();
   const events = [];
@@ -30,7 +30,8 @@ async function browser({refuseRender = false} = {}) {
         return new Response('ok');
       }
       events.push(['read', origin]);
-      if (stale.delete(origin) || !sessions.has(origin)) return new Response('expired', {status: 401});
+      if (stale.delete(origin)) return new Response('check', {status: 401, headers: {'X-Check': 'visible'}});
+      if (!allowAnonymous && !sessions.has(origin)) return new Response('expired', {status: 401});
       return new Response('selected record');
     },
     turnstile: {
@@ -39,7 +40,7 @@ async function browser({refuseRender = false} = {}) {
         if (renderRefused) return undefined;
         const id = `widget-${++serial}`;
         slots.set(slot, id);
-        events.push(['render', id]);
+        events.push(['render', id, options.action]);
         queueMicrotask(() => options.callback(`synthetic-token-${serial}`));
         return id;
       },
@@ -97,6 +98,19 @@ async function browser({refuseRender = false} = {}) {
   await session.ensure();
   assert.equal(app.sessions.size, 1, 'a later valid check can recover from a refused render');
   assert.deepEqual(app.events.map(([event]) => event), ['render', 'session']);
+}
+
+{
+  const app = await browser({allowAnonymous: true});
+  const session = app.module.createDataSession({root: data, challengeOnDemand: true});
+  const url = data + 'master/archive/cases/CGC/24/CGC24619712.json';
+  await session.fetch(url);
+  assert.deepEqual(app.events, [['read', data]], 'the first case opens without loading Turnstile');
+  app.stale.add(data);
+  await session.fetch(url);
+  const check = app.events.find(([event]) => event === 'render');
+  assert.equal(check[2], 'visible', 'a crawl refusal displays the check before retrying');
+  assert.equal(app.events.filter(([event]) => event === 'session').length, 1);
 }
 
 console.log('browser data session lifecycle tests passed');

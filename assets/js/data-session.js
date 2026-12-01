@@ -3,7 +3,7 @@
 // mfa viewer carries the same logic in its app.js, and the Worker side is
 // worker/gate.js.
 //
-// Before the first data request the viewer passes Cloudflare Turnstile,
+// A viewer can require Cloudflare Turnstile before its first data request,
 // invisibly unless Cloudflare wants an interaction, and posts the token to
 // the Worker's /session, which answers with a session cookie. Data requests
 // then go with credentials: "include". When the Worker answers 401 the viewer
@@ -126,7 +126,7 @@ function showBox(on) {
 // token. match(url), if given, narrows which of its URLs need the session.
 // onCheck(true | false) is told when a check starts and ends, for a page's
 // own "Checking browser" line.
-export function createDataSession({ root, match = null, onCheck = null }) {
+export function createDataSession({ root, match = null, onCheck = null, challengeOnDemand = false }) {
   let sessionPromise = null;
   let refreshing = null;
   let pendingCheck = null;
@@ -249,7 +249,7 @@ export function createDataSession({ root, match = null, onCheck = null }) {
   // request (a viewer's own fetch with its timeout, for example).
   async function sessionFetch(url, init = {}, raw = nativeFetch) {
     if (!owns(url)) return raw(url, init);
-    await ensure().catch(() => {});
+    if (!challengeOnDemand || pendingKey) await ensure().catch(() => {});
     let res = await raw(url, { ...init, credentials: "include" });
     if (res.status === 401) {
       await renew(res);

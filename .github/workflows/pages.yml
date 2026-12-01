@@ -132,8 +132,6 @@ jobs:
             code=$(get -H "Origin: $site" "$base/ref")
             sha=$(cat "$body" 2>/dev/null || true)
             if [ "$code" = 200 ] && [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then break; fi
-            # REQUIRE_SESSION "true": /ref needs a session; go on at master.
-            if [ "$code" = 401 ] && grep -qi '^x-sfsc-data-session:' "$head"; then sha=master; break; fi
             if challenged "$code"; then
               echo "::warning::Cloudflare challenged this runner (Bot Fight Mode), so the Worker cannot be checked from GitHub. Check it from a browser."
               exit 0
@@ -157,10 +155,11 @@ jobs:
           if [ "$code" = 503 ]; then echo "::warning::$base/session answered 503: sessions are not configured (no TURNSTILE_SECRET_KEY)."
           elif [ "$code" != 403 ] || ! grep -q '^Human check failed' "$body"; then echo "::error::$base/session answered $code to a bad token: $(head -c 160 "$body" | tr -d '\r\n')"; exit 1; fi
           code=$(get -H "Origin: $site" "$base/master/data/manifest.json")
-          if [ "$code" = 401 ] && grep -qi '^x-sfsc-data-session:' "$head"; then
-            echo "The Worker serves the open manifest, requires a session for everything else and checks Turnstile, so the documents cannot be checked from here."
+          if challenged "$code"; then
+            echo "::warning::Cloudflare challenged this runner before the data Worker. Check it from a browser."
             exit 0
           fi
+          if [ "$code" != 200 ]; then echo "::error::$base/master/data/manifest.json answered $code to ordinary browsing."; exit 1; fi
           # One archived document from the aimesy/sfsc releases (CGC24617294).
           # The Worker's token needs Contents read on aimesy/sfsc for these.
           asset="aimesy/sfsc/releases/download/docs-2026-08-08/12ff77f31e066b60f6d1a212e4db19f156e17685930f4718f9dd96dd5d89dd16.pdf"

@@ -56,37 +56,22 @@ requests a minute, and marks every answer `X-Robots-Tag: noindex`. The amyc.us
 home page may also read `/data/manifest.json`, `/data/case-table-stats.json`
 and `/LIVE.md` with CORS.
 
-Both Workers apply the browser check and the document limits in `gate.js`
-(`site-worker/gate.js` and `worker/gate.js`, the file every amyc.us data
-Worker carries; canonical copy in aimesy/mfa). The viewer passes Cloudflare
-Turnstile once for each Worker, invisibly unless Cloudflare wants a click
-(`assets/js/data-session.js`, installed before the viewer's modules so every
-data request carries a session), and posts the token to that Worker's
-`/session`. Each answers with a session cookie for 12 hours, bound to the
-address, and on the first check a browser ID cookie for 400 days (the site
-Worker's are `sfsc_*`, the data Worker's `sfscdata_*`). With
-`REQUIRE_SESSION = "true"` a request without a session gets 401, except the
-open summary files each Worker lists in `OPEN_PATHS`, exact paths only.
-Only aggregate files are open: what the home page reads, plus on the site the
-judge, location, status and outcome facets (labels and counts) and the
-profile metrics manifest. Anything with records about a named or
-identifiable person needs a session, even when IDs are hashed: the attorney
-rankings and their topic files, the profile metrics shards, `/judges.json`
-and the case and clerk category files, whose labels can name a party or a
-trust. Documents are each case's docket (`archive/cases/**/<CASE>.json`, one
-per case number), each case's `data/case-representation/` file on the site,
-and on the data Worker each document's PDF and OCR text (one per SHA-256), any
-other release PDF and each bulk OCR text shard; everything else never counts.
-A document counts once a UTC day however often it is reopened. Each check
-allows 100 distinct documents, then a visible check gives the next 100; a
-browser may open 500 a UTC day and 1,000 in any 7 days, an address 2,000 a
-day. Past those the Workers answer 429 "File limit exceeded. For bulk access,
-please email db@amyc.us." More than 50 in a minute ends the session and asks
-for a visible check after 10 minutes. A trusted key (`TRUSTED_KEY_HASHES`,
-made with `scripts/new-trusted-key.mjs` in aimesy/mfa) lifts the document
-limits for 30 days. Every number is a variable in each `wrangler.toml`, and a
-`DailyQuota` Durable Object in each Worker keeps the counts; if it cannot be
-reached, requests go through.
+Both SFSC Workers let readers open records without a browser check during
+ordinary use. They share a `ViewerCrawl` Durable Object for each IPv4 address
+or IPv6 /64. At 1,000 distinct records in a rolling 10-minute window, the
+Workers ask for Cloudflare Turnstile. A docket, its representation, and its
+judgment share one case key. A document's PDF and OCR share a key, and requests
+for open aggregate files stay outside this window. Reopening a record does
+not add another key. `VIEWER_CRAWL_THRESHOLD` and
+`VIEWER_CRAWL_WINDOW_SECONDS` configure the policy in both `wrangler.toml`
+files. The separate burst rate limit can return 429 under heavy load.
+
+The viewer sends the Turnstile token to the Worker that requested it and
+retries the record with the resulting 10-minute cookie bound to its address.
+A trusted key (`TRUSTED_KEY_HASHES`, made with `scripts/new-trusted-key.mjs`
+in aimesy/mfa) still gives a trusted session. Exact open paths and the origin
+checks continue to control which resources the home page and the viewer may
+request. The Workers also continue to refuse bulk data and private shards.
 
 Because each docket counts, the viewer never reads case files for rows: the
 Tentatives table's order packet button looks its case up only when clicked;

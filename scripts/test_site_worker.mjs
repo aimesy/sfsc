@@ -7,7 +7,9 @@ import { readFileSync } from "node:fs";
 import { gzipSync, gunzipSync } from "node:zlib";
 import { handleSite, isGated, GATED_PATHS, HOME_PATHS, documentKey, OPEN_PATHS, isOpenPath } from "../site-worker/index.js";
 import { checkGate } from "../worker/gate.contract.mjs";
-import { memoryCounters } from "../site-worker/gate.js";
+import { makeSession, memoryCounters, memoryStorage } from "../site-worker/gate.js";
+import { handleGateway } from "../worker/release.js";
+import { recordViewerCrawl } from "../worker/viewer-crawl.js";
 
 const SITE = "https://sfsc.amyc.us";
 const HOME = "https://amyc.us";
@@ -368,3 +370,49 @@ async function site(path, { method = "GET", headers = {}, e = env() } = {}) {
 }
 
 console.log("site worker tests passed");
+
+// Both Worker routes share one address window. Reopening a case or requesting
+// another representation of it does not count toward the 1,000-record trip.
+{
+  const addressStorage = new Map();
+  const config = {
+    REQUIRE_SESSION: 'true', ALLOWED_ORIGINS: SITE, SESSION_KEY: 'test-key',
+    VIEWER_CRAWL_THRESHOLD: '1000', VIEWER_CRAWL_WINDOW_SECONDS: '600',
+    VIEWER_CRAWL: {
+      idFromName: key => key,
+      get(key) {
+        if (!addressStorage.has(key)) addressStorage.set(key, memoryStorage());
+        return { record: args => recordViewerCrawl(addressStorage.get(key), args) };
+      },
+    },
+    ASSETS: {fetch: async () => Response.json({})},
+  };
+  let now = Date.UTC(2026, 11, 1);
+  const ip = '198.51.100.10';
+  const headers = {Origin: SITE, 'CF-Connecting-IP': ip};
+  const getData = (id, extra = {}) => handleGateway(
+    new Request(`https://sfsc-data.amyc.us/master/archive/cases/CGC/24/${id}.json`, {headers: {...headers, ...extra}}),
+    config, {release: async () => Response.json({}), now, log() {}},
+  );
+  const getSite = path => handleSite(new Request(SITE + path, {headers}), config, {now, log() {}});
+  for (let n = 1; n < 1000; n++) {
+    if (n % 100 === 0) now += 45_000;
+    const id = `CGC24${String(n).padStart(6, '0')}`;
+    assert.equal((await getData(id)).status, 200);
+  }
+  assert.equal((await getSite('/data/case-representation/CGC/CGC24000999.json')).status, 200, 'representation shares the docket key');
+  assert.equal((await getSite('/data/manifest.json')).status, 200, 'an aggregate does not count');
+  const refusal = await getSite('/judges.json');
+  assert.equal(refusal.status, 401);
+  assert.equal(refusal.headers.get('X-Check'), 'visible');
+  assert.equal((await getData('CGC24001001')).status, 401, 'the crawl state is shared across both hosts');
+  assert.equal((await getData('CGC24001001', {Origin: 'https://other.example'})).status, 403, 'other origins are still denied');
+  assert.equal((await getData('CGC24001001', {'CF-Connecting-IP': '198.51.100.11'})).status, 200);
+  const cookie = await makeSession(config.SESSION_KEY, {exp: Math.floor(now / 1000) + 600, sid: 'test-session-0001', bid: 'test-browser-0001', trusted: false}, ip);
+  assert.equal((await getData('CGC24001001', {Cookie: `sfscdata_session=${cookie}`})).status, 200, 'a valid check admits this browser');
+  now += 600_000;
+  assert.equal((await getData('CGC24001002')).status, 200, 'the challenge expires when the browsing window ends');
+  const expired = memoryStorage();
+  assert.equal(await recordViewerCrawl(expired, {key: 'first', now, threshold: 2, windowMs: 600_000}), false);
+  assert.equal(await recordViewerCrawl(expired, {key: 'later', now: now + 600_000, threshold: 2, windowMs: 600_000}), false);
+}
