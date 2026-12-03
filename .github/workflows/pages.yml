@@ -361,6 +361,7 @@ jobs:
               "data/clerk-category-cases.json",
               "data/entity-profiles-manifest.json",
               "data/entity-profiles-lookup.json",
+              "data/entity-profiles-lookup.json.gz",
               "data/financials.parquet",  # private build input; removed before upload
               "data/judge-cases.json",
               "data/judge-facet.json",
@@ -721,6 +722,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          lookup=_site/data/entity-profiles-lookup.json
+          if [ -s "$lookup.gz" ]; then
+            gzip -dc -- "$lookup.gz" > "$lookup"
+            rm -- "$lookup.gz"
+          fi
           # Build the verified decreed-name picker plus compact entity pickers.
           # Keyed xref shards keep People links off the full profile corpora.
           # These browser-facing artifacts are required.

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
 
 const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8')
   .replace(/\r\n?/g, '\n');
@@ -1368,6 +1369,32 @@ assert.match(html, /function statisticsRankingRowsForState\(state\)[\s\S]*?categ
   'selected categories and measures should recompute attorney values and selected-measure positions');
 assert.match(html, /function statisticsDecoratePerspectiveDatagrid\(plugin\)[\s\S]*?displayedBars[\s\S]*?rankingRowsByBar\.get\(displayedBars\.get\(meta\?\.y\)\)/,
   'ranking links should bind to the bar number displayed by Perspective, not a pre-sort row position');
+{
+  const start = html.indexOf('function statisticsFormatAsOfDate(');
+  const end = html.indexOf('function statisticsInstallPerspectiveDatagridLinks(', start);
+  const source = html.slice(start, end);
+  const dateCheck = spawnSync(process.execPath, ['-e',
+    `${source}\nprocess.stdout.write(statisticsFormatAsOfDate('2026-11-04'));`],
+  { encoding: 'utf8', env: { ...process.env, TZ: 'America/Los_Angeles', LANG: 'en_US.UTF-8' } });
+  assert.equal(dateCheck.status, 0, dateCheck.stderr);
+  assert.equal(dateCheck.stdout, 'Nov 4, 2026', 'the publication date is a calendar date');
+
+  for (const [mode, column, row] of [
+    ['rankings', 'Attorney', { Attorney: 'Last row', 'Attorney profile': '#attorney' }],
+    ['judgments', 'Case number', { 'Case profile': '#case' }],
+  ]) {
+    const decorate = new Function('statisticsControlState', 'statisticsCurrentPerspectiveRows',
+      'statisticsIsCategories', `${source}\nreturn statisticsDecoratePerspectiveDatagrid;`)(
+      { mode }, [row], () => false,
+    );
+    const cell = { textContent: '' };
+    decorate({ regular_table: {
+      querySelectorAll: () => [cell],
+      getMeta: () => ({ y: 0, column_header: [column] }),
+    } });
+    assert.equal(cell.textContent, '', 'rows without a displayed key do not acquire another row’s link');
+  }
+}
 assert.match(html, /function statisticsAssignCompetitionRanks\(rows, measure\)[\s\S]*?value !== previousValue[\s\S]*?rank = index \+ 1[\s\S]*?row\['#'\] = rank/,
   'equal selected-measure values should share a competition rank and leave the correct gap');
 assert.match(html, /STATISTICS_TABLE_SCHEMA = Object\.freeze\([\s\S]*?'#': 'integer'[\s\S]*?'Practice share \(%\)': 'float'[\s\S]*?statisticsWorker\.table\(STATISTICS_TABLE_SCHEMA/,

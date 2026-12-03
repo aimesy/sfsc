@@ -14306,10 +14306,12 @@ async function statisticsFitPerspectiveDatagrid(viewer) {
 }
 
 function statisticsFormatAsOfDate(value) {
-  const parsed = Date.parse(String(value || ''));
+  const text = String(value || '');
+  const parsed = Date.parse(text);
   if (!Number.isFinite(parsed)) return '';
   return new Intl.DateTimeFormat(undefined, {
     year: 'numeric', month: 'short', day: 'numeric',
+    timeZone: /^\d{4}-\d{2}-\d{2}$/.test(text) ? 'UTC' : undefined,
   }).format(new Date(parsed));
 }
 
@@ -14331,10 +14333,12 @@ function statisticsDecoratePerspectiveDatagrid(plugin) {
     }
   }
   const rankingRowsByBar = new Map(
-    statisticsCurrentPerspectiveRows.map((row) => [row['Bar number'], row]),
+    statisticsCurrentPerspectiveRows.filter((row) => row['Bar number'])
+      .map((row) => [row['Bar number'], row]),
   );
   const judgmentRowsByCase = new Map(
-    statisticsCurrentPerspectiveRows.map((row) => [row['Case number'], row]),
+    statisticsCurrentPerspectiveRows.filter((row) => row['Case number'])
+      .map((row) => [row['Case number'], row]),
   );
   for (const cell of cells) {
     const meta = regularTable.getMeta(cell);
