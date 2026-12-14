@@ -19,7 +19,7 @@ const context = vm.createContext({
   _extrasCache: new Map(),
   tableNameFor: (dept) => `dept${dept}`,
 });
-vm.runInContext(html.substring(start, end) + '\nthis.helpers = { loadTentativeText, tentativeDisplayText, tentativeMotionCaption, tentativeExtrasByDept };', context);
+vm.runInContext(html.substring(start, end) + '\nthis.helpers = { loadTentativeText, tentativeDisplayText, tentativeMotionCaption, tentativeExtrasByDept, tentativeDetailRow };', context);
 const helpers = context.helpers;
 const hash = 'ab' + '1'.repeat(38);
 const row = () => ({ department: '501', row_hash: hash, ruling: '__SFSC_METADATA__' + JSON.stringify({ outcome: { outcome: 'Granted / Sustained' }, words: 5 }) });
@@ -50,4 +50,30 @@ respond = async () => ({ ok: true, json: async () => ({ ...record, row_hash: mis
 await helpers.loadTentativeText(mismatch);
 assert.equal(mismatch.ruling, record.ruling, 'a refused request must be retryable');
 assert.equal(mismatch._contentError, '');
+// Arrow accessors reject writes to fields outside the query schema.
+const fields = row();
+const arrow = new Proxy({ ...fields, toJSON: () => ({ ...fields }) }, { set: () => false });
+const detail = helpers.tentativeDetailRow(arrow);
+await helpers.loadTentativeText(detail);
+assert.equal(detail.ruling, record.ruling);
+assert.equal(detail.ruling_admin, record.ruling_admin);
+assert.equal(arrow.ruling, fields.ruling);
+assert.equal(helpers.tentativeDetailRow(detail), detail);
+for (const entry of ['wireTentativeDossierDetail', 'openModal']) {
+  const at = html.indexOf('function ' + entry + '(');
+  assert.ok(at > 0 && html.slice(at, at + 200).includes('tentativeDetailRow(r)'), entry);
+}
+
+const startup = vm.runInNewContext('(' + html.slice(html.indexOf('function tentativeStartup('),
+  html.indexOf('function tentativeLinkError(')) + ')', { URLSearchParams });
+const departments = [{ department: '204' }, { department: 302 }];
+for (const saved of [[], ['204']]) {
+  const plan = startup('#dept=302&view=dossier&sel=' + hash, departments, saved);
+  assert.deepEqual([...plan.pending], ['302']);
+  assert.equal(plan.selected, hash);
+  assert.deepEqual([...startup('#selDept=302&sel=' + hash, departments, saved).pending], ['302']);
+  assert.deepEqual([...startup('#dept=bogus&sel=' + hash, departments, saved).pending], []);
+}
+assert.deepEqual([...startup('', departments, []).pending], []);
+assert.deepEqual([...startup('', departments, ['204', '999', '204']).pending], ['204']);
 console.log('Tentative viewer on-demand text checks passed.');

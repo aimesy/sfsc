@@ -6378,6 +6378,12 @@ function tentativeMotionCaption(row) {
   const meta = tentativeSummaryMeta(row?.calendar_matter);
   return meta?.motion ? [meta.motion.type, meta.motion.subtype].filter(Boolean).join(' / ') : (row?.calendar_matter || '');
 }
+function tentativeDetailRow(row) {
+  // DuckDB returns Arrow StructRow proxies. Their fixed schema rejects
+  // extra fields, and in-place writes can truncate longer strings. Only
+  // materialize the selected row, including selections from case history.
+  return typeof row?.toJSON === 'function' ? row.toJSON() : row;
+}
 async function loadTentativeText(row) {
   if (!row || !tentativeSummaryMeta(row.ruling)) return row;
   const key = String(row.row_hash || '');
@@ -7879,7 +7885,7 @@ async function fetchWithProgress(url, onProgress, signal) {
   return buf;
 }
 
-async function loadDept(dept, { persist = true } = {}) {
+async function loadDept(dept, { persist = true, refresh = true } = {}) {
   if (loadedDepts.has(dept)) return;
   if (inflight.has(dept))    return;
   const ctl = new AbortController();
@@ -7922,7 +7928,7 @@ async function loadDept(dept, { persist = true } = {}) {
     if (persist) persistLoadedDepts();
     stage?.progress('indexing…');
     await rebuildDataView();
-    await onLoadedSetChanged();
+    if (refresh) await onLoadedSetChanged();
     setDeptStatus(dept, 'loaded');
     const rulings = meta?.rulings || 0;
     stage?.done(`${rulings.toLocaleString()} ruling${rulings !== 1 ? 's' : ''}`);
@@ -7967,14 +7973,14 @@ async function unloadDept(dept) {
 // Called whenever the loaded set changes (load, unload). Refreshes the
 // auxiliary dropdowns (dept/judge/motion type) and the stats badge so they
 // reflect what's actually queryable right now.
-async function onLoadedSetChanged() {
+async function onLoadedSetChanged({ query = true } = {}) {
   // Loaded data changed → unique-value sets per column may have grown or
   // shrunk. Drop the cache so the next column-filter open recomputes.
   invalidateColumnFilterCache();
   await refreshAuxDropdowns();
   await refreshHeaderStats();
   toggleEmptyBanner();
-  if (loadedDepts.size > 0) await runQuery(0);
+  if (query && loadedDepts.size > 0) await runQuery(0);
 }
 
 function toggleEmptyBanner() {
@@ -8482,6 +8488,28 @@ function tentativesModeActive() {
   return document.documentElement.dataset.sfscMode === 'tentatives';
 }
 
+function tentativeStartup(hash, departments, saved) {
+  const available = new Set(departments.map(m => String(m.department)));
+  const p = new URLSearchParams(hash.slice(1));
+  const selected = p.get('sel') || '';
+  const linked = p.get('dept') || (selected && p.get('selDept')) || '';
+  // A link can choose only a real department from the manifest. Never
+  // interpolate a URL value directly into a download or a table name.
+  const pending = linked ? [linked] : [...new Set(saved)];
+  return { linked, selected, pending: pending.filter(d => available.has(d)) };
+}
+
+function tentativeLinkError(message) {
+  const bar = $('error-bar');
+  bar.style.display = 'block';
+  bar.textContent = message + ' ';
+  const retry = document.createElement('button');
+  retry.className = 'btn';
+  retry.textContent = 'Retry link';
+  retry.addEventListener('click', () => location.reload());
+  bar.append(retry);
+}
+
 async function bootTentatives() {
 try {
   _bootStartMs = Date.now();
@@ -8511,21 +8539,23 @@ try {
     })
   );
 
-  // Auto-load any persisted departments. If none persist (first visit),
-  // pop the menu open so the user immediately sees what's available.
-  // The loading panel STAYS up while these load — the previous flow
-  // hid it after the manifest and the user saw a blank table while
-  // megabytes of parquet streamed in silently.
-  const persisted = loadPersistedDepts().filter(d =>
-    manifest.departments.some(m => String(m.department) === String(d))
+  const initialHash = location.hash;
+  const { linked, selected, pending } = tentativeStartup(
+    initialHash, manifest.departments || [], loadPersistedDepts()
   );
 
-  if (persisted.length === 0) {
+  if (pending.length === 0) {
     $('loading').style.display = 'none';
     toggleEmptyBanner();
     stopBootHeartbeat();
-    $('dl-menu').classList.add('open');
-    $('dl-btn').classList.add('active');
+    if (linked) {
+      tentativeLinkError(manifest.departments?.length
+        ? 'The linked department is unavailable. Choose a department in Database Downloads.'
+        : 'The department list could not be loaded.');
+    } else {
+      $('dl-menu').classList.add('open');
+      $('dl-btn').classList.add('active');
+    }
   } else {
     // Pre-register a stage per dept so the user sees the whole list
     // as queued; loadDept's progress callback flips them to active /
@@ -8534,11 +8564,11 @@ try {
     // a Cancel button so the user can skip a queued or in-flight load
     // without waiting for it to finish — handy when a previous session
     // persisted a heavy dept they no longer want auto-loaded.
-    $('load-msg').textContent = persisted.length === 1
+    $('load-msg').textContent = pending.length === 1
       ? 'Loading 1 department…'
-      : `Loading ${persisted.length} departments…`;
+      : `Loading ${pending.length} departments…`;
     const cancelledDepts = new Set();
-    for (const d of persisted) {
+    for (const d of pending) {
       const meta = manifest.departments.find(m => String(m.department) === String(d));
       bootStage(`dept-${d}`, `Loading ${meta?.name || `Department ${d}`}`, {
         cancellable: true,
@@ -8561,23 +8591,28 @@ try {
         },
       });
     }
-    // Sequential to keep memory pressure predictable. Each load fires
-    // its own runQuery via onLoadedSetChanged so the user sees
-    // partial results arrive in the table behind the panel; the
-    // final runQuery below applies any restored URL filters on top
-    // of the fully-loaded set.
-    for (const d of persisted) {
+    // runQuery saves the URL and can request the first visible ruling.
+    // Restore the shared selection before either action takes place.
+    for (const d of pending) {
       if (cancelledDepts.has(String(d))) continue;
-      await loadDept(d, { persist: false });
+      await loadDept(d, { persist: false, refresh: false });
     }
     // The persisted-depts list in localStorage now needs to reflect
     // what actually loaded — anything the user cancelled should not
     // come back next session. loadedDepts only contains successful
     // loads, so re-persisting from it drops the cancelled ones.
-    if (cancelledDepts.size > 0) persistLoadedDepts();
+    if (!linked && cancelledDepts.size > 0) persistLoadedDepts();
     bootStage('finalising', 'Restoring saved filters and rendering').start();
-    restoreState();
-    if (loadedDepts.size > 0) await runQuery(currentPage || 0);
+    if (loadedDepts.size > 0) {
+      await onLoadedSetChanged({ query: false });
+      if (location.hash === initialHash && tentativesModeActive()) {
+        restoreState();
+        await runQuery(currentPage || 0, selected);
+      }
+    } else if (linked) {
+      tentativeLinkError(cancelledDepts.has(linked)
+        ? 'Department download cancelled.' : 'Could not load the linked department.');
+    }
     // Join news flags onto the rendered rows once loaded — non-blocking so
     // boot is never gated on it; degrades to no flags if the file is absent.
     loadNews().then(map => { _newsMap = map; refreshNewsCells(); }).catch(() => {});
@@ -8586,6 +8621,8 @@ try {
     toggleEmptyBanner();
     stopBootHeartbeat();
   }
+  window.addEventListener('hashchange', followTentativeLink);
+  if (location.hash !== initialHash && !rows.length) followTentativeLink();
 } catch (err) {
   // Mark whatever stage was active when we threw. If none, add a
   // catch-all so the user sees the failure even if the error happened
@@ -8605,6 +8642,45 @@ try {
   bar.textContent = 'Failed to initialise: ' + err.message;
   console.error(err);
 }
+}
+
+// Hash-only navigation (including Back) reuses the current DuckDB connection.
+// Serialize department loads and discard superseded selections.
+let linkNavigation = Promise.resolve();
+function followTentativeLink() {
+  const hash = location.hash;
+  const { linked, selected, pending } = tentativeStartup(hash, manifest.departments || [], []);
+  if (!tentativesModeActive() || !linked || !selected) return;
+  clearTimeout(timer);
+  closeModal();
+  closeCaseHistory();
+  $('dl-menu').classList.remove('open');
+  $('dl-btn').classList.remove('active');
+  $('error-bar').style.display = 'none';
+  const detail = $('dossier-detail');
+  delete detail.dataset.tentativeRowHash;
+  detail.textContent = 'Opening ruling…';
+  $('dossier-rail').replaceChildren();
+  linkNavigation = linkNavigation.then(async () => {
+    if (location.hash !== hash) return;
+    if (!pending.length) throw new Error('The linked department is unavailable.');
+    if (!loadedDepts.has(linked)) {
+      await loadDept(linked, { persist: false, refresh: false });
+      if (!loadedDepts.has(linked)) throw new Error('Could not load the linked department.');
+      await onLoadedSetChanged({ query: false });
+    }
+    if (location.hash !== hash) return;
+    clearTentativeFilters();
+    sortCol = 'court_date';
+    sortDir = 'DESC';
+    currentPage = 0;
+    restoreState();
+    await runQuery(currentPage, selected);
+  }).catch(error => {
+    if (location.hash !== hash) return;
+    detail.replaceChildren();
+    tentativeLinkError(error.message || 'The linked ruling could not be opened.');
+  });
 }
 
 function requestTentativesBoot() {
@@ -9059,7 +9135,7 @@ function filterToSql(f) {
 // the script (just below CIVIL_LAW_MOTION_RULES); the helpers here are
 // the call sites only.
 
-async function runQuery(page = 0) {
+async function runQuery(page = 0, linkedHash = '') {
   if (!conn) return;
   currentPage = page;
   const where = buildWhere(), offset = page * PAGE_SIZE;
@@ -9152,7 +9228,7 @@ async function runQuery(page = 0) {
     }
 
     applyViewMode();
-    if (viewMode === 'dossier') renderDossier(rows);
+    if (viewMode === 'dossier') renderDossier(rows, linkedHash);
 
     if ($('charts-panel').classList.contains('open')) {
       refreshCharts(where);
@@ -9372,7 +9448,7 @@ function selectRuling(r, idx) {
   saveState();
 }
 
-function renderDossier(data) {
+function renderDossier(data, linkedHash = '') {
   const rail = $('dossier-rail');
   const railHead = $('dossier-rail-head');
   const detail = $('dossier-detail');
@@ -9380,10 +9456,11 @@ function renderDossier(data) {
   if (!data.length) {
     rail.innerHTML = '';
     if (railHead) railHead.textContent = 'Current page';
+    delete detail.dataset.tentativeRowHash;
     detail.innerHTML = '<div class="dossier-empty">No rulings match your filters.</div>';
     return;
   }
-  const selected = ensureDossierSelection();
+  const selected = linkedHash ? data.find(r => r.row_hash === linkedHash) : ensureDossierSelection();
   if (railHead) {
     const start = currentPage * PAGE_SIZE + 1;
     const end = start + data.length - 1;
@@ -9409,7 +9486,12 @@ function renderDossier(data) {
       saveState();
     });
   });
-  renderDossierDetail(selected || data[0]);
+  if (!selected) {
+    delete detail.dataset.tentativeRowHash;
+    detail.innerHTML = '<div class="dossier-empty">The linked ruling is missing from these results. Check the filters or choose a ruling from the list.</div>';
+    return;
+  }
+  renderDossierDetail(selected);
 }
 
 function renderTentativeDossierDetailHtml(r, opts = {}) {
@@ -9455,6 +9537,7 @@ function renderTentativeDossierDetailHtml(r, opts = {}) {
 
 function wireTentativeDossierDetail(root, r) {
   if (!root || !r) return;
+  r = tentativeDetailRow(r);
   root.querySelector('[data-tentative-open-modal]')?.addEventListener('click', () => openModal(r));
   root.querySelector('[data-tentative-case-history]')?.addEventListener('click', () => openCaseHistory(r.case_number, r));
   const tagBox = root.querySelector('[data-dossier-tags]') || root.querySelector('#dossier-tags');
@@ -10885,7 +10968,7 @@ function clearColumnFilters() {
 }
 
 // ─── Clear ───────────────────────────────────────────────────────────────────
-$('clear-btn').addEventListener('click', () => {
+function clearTentativeFilters() {
   searchEl.value = '';
   deptEl.value = '';
   judgeEl.value = '';
@@ -10897,6 +10980,9 @@ $('clear-btn').addEventListener('click', () => {
   renderFilterRows();
   dateFrom.value = '';
   dateTo.value = '';
+}
+$('clear-btn').addEventListener('click', () => {
+  clearTentativeFilters();
   runQuery(0);
 });
 
@@ -11038,6 +11124,7 @@ async function findNextHearing(r) {
 
 async function openModal(r) {
   if (!r) return;
+  r = tentativeDetailRow(r);
   const key = String(r.row_hash || '');
   activeTentativeModal = key;
   $('modal-title').textContent = displayCaseTitle(r.case_title || r.case_number || '');
@@ -11676,7 +11763,15 @@ function saveState() {
   if (viewMode !== 'table') p.set('view', viewMode);
   // Selected ruling (dossier detail / highlighted row) — makes a single ruling
   // shareable. Restored by restoreState; rows must be on the current page+filter.
-  if (selectedRowHash) p.set('sel', selectedRowHash);
+  if (selectedRowHash) {
+    p.set('sel', selectedRowHash);
+    // Keep unfiltered links usable in a fresh browser without changing
+    // the sender's department filter.
+    const selected = rows.find(row => row.row_hash === selectedRowHash);
+    if (!deptEl.value && selected && !loadedDepts.get(String(selected.department))?.customTable) {
+      p.set('selDept', String(selected.department));
+    }
+  }
   if (customFilters.length) {
     p.set('f', JSON.stringify(customFilters.map(f => ({ c: f.col, o: f.op, v: f.value }))));
   }
@@ -11708,8 +11803,7 @@ function restoreState() {
     try { localStorage.setItem(VIEW_MODE_LS_KEY, viewMode); } catch {}
   }
   // Restore the selected ruling so a shared dossier link reopens that ruling.
-  // ensureDossierSelection() falls back to the first row if it is not present
-  // in the restored page/filter, so this degrades gracefully.
+  // A missing link must not open some other ruling on this page.
   if (p.get('sel')) selectedRowHash = p.get('sel');
   if (p.get('f')) {
     try {
