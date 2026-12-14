@@ -47,7 +47,13 @@ def main():
         assert report["departments"]["501"]["source_sha256"] == original_sha
         assert hashlib.sha256(source_copy.read_bytes()).hexdigest() == original_sha
         assert not source.exists() and not (data / "tentatives-501-extras.parquet").exists()
-        assert json.loads((data / "manifest.json").read_text())["departments"][0]["size_bytes"] == summary_path.stat().st_size
+        manifest = json.loads((data / "manifest.json").read_text())
+        assert manifest["departments"][0]["size_bytes"] == summary_path.stat().st_size
+        assert manifest["news_available"] is False
+        source.write_bytes(source_copy.read_bytes())
+        pq.write_table(pa.Table.from_pylist([{"case_number": "CGC-25-1", "in_news": True}]), data / "news.parquet")
+        builder.build(data, ROOT / "index.html")
+        assert json.loads((data / "manifest.json").read_text())["news_available"] is True
     print("Tentative metadata builder checks passed.")
 
 

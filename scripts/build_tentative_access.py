@@ -99,6 +99,8 @@ def build(data_root: Path, html_path: Path) -> dict:
     manifest_path = data_root / "manifest.json"
     if manifest_path.exists():
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        news = data_root / "news.parquet"
+        manifest["news_available"] = news.is_file() and news.stat().st_size > 0
         for item in manifest.get("departments", []):
             info = report["departments"].get(str(item.get("department")))
             if info:

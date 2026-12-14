@@ -7661,8 +7661,8 @@ const COLUMN_DEFS = [
   { key: 'case_title',      cls: 'col-title',        label: 'Case Title' },
   // News flag — joined from data/news.parquet by case_number (a case is
   // in the news if a quoted party name + litigation context matched ≥1 GDELT
-  // article). Default-hidden + best-effort; absent file → blank cells.
-      { key: 'in_news',         cls: 'col-news',         label: 'News', defaultHidden: true },
+  // article). Only offer the column when this build includes the index.
+  { key: 'in_news',         cls: 'col-news',         label: 'News', defaultHidden: true },
   // Motion category sits between Motion Type and Outcome — a sortable,
   // filterable column showing the coarse-grained bucket (Discovery,
   // Dispositive, Pleadings, Injunctive, Post-Trial, Real Estate, etc.)
@@ -7708,9 +7708,12 @@ function persistColVisibility() {
     localStorage.setItem(COL_VIS_VERSION_KEY, COL_VIS_VERSION);
   } catch {}
 }
+function columnAvailable(c) {
+  return c.key !== 'in_news' || manifest.news_available === true;
+}
 function applyColVisibility() {
   for (const c of COLUMN_DEFS) {
-    const hidden = !colVisibility[c.key];
+    const hidden = !columnAvailable(c) || !colVisibility[c.key];
     document.querySelectorAll(`#grid .${c.cls}`).forEach(el => {
       el.classList.toggle('col-hidden', hidden);
     });
@@ -7719,7 +7722,7 @@ function applyColVisibility() {
 function renderColsMenu() {
   const menu = document.getElementById('cols-menu');
   if (!menu) return;
-  menu.innerHTML = COLUMN_DEFS.map(c =>
+  menu.innerHTML = COLUMN_DEFS.filter(columnAvailable).map(c =>
     `<label><input type="checkbox" data-col-key="${c.key}"${colVisibility[c.key] ? ' checked' : ''}> ${c.label}</label>`
   ).join('');
   menu.querySelectorAll('input[type=checkbox]').forEach(input => {
@@ -8433,6 +8436,8 @@ async function fetchManifest() {
     const res = await fetch(MANIFEST_URL, { cache: 'no-cache' });
     if (!res.ok) throw new Error(`HTTP ${res.status} fetching manifest`);
     manifest = await res.json();
+    renderColsMenu();
+    applyColVisibility();
     const n = (manifest.departments || []).length;
     stage.done(`${n} department${n !== 1 ? 's' : ''} available`);
   } catch (err) {
@@ -11306,6 +11311,7 @@ function loadTags() {
 // (in_news) cases only. Mirrors loadTags: cached promise, fail-safe to an
 // empty map (missing file / query error → no flags, hidden modal section).
 function loadNews() {
+  if (manifest.news_available !== true) return Promise.resolve(new Map());
   if (_newsPromise) return _newsPromise;
   _newsPromise = (async () => {
     const map = new Map();

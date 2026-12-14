@@ -76,4 +76,23 @@ for (const saved of [[], ['204']]) {
 }
 assert.deepEqual([...startup('', departments, []).pending], []);
 assert.deepEqual([...startup('', departments, ['204', '999', '204']).pending], ['204']);
+const optional = vm.createContext({
+  manifest: {}, _newsPromise: null,
+  fetch: async url => { requests.push(url); return { ok: false }; },
+});
+const column = html.slice(html.indexOf('function columnAvailable('), html.indexOf('function applyColVisibility('));
+const news = html.slice(html.indexOf('function loadNews()'), html.indexOf('function newsCellHtml('));
+vm.runInContext(column + news, optional);
+const beforeNews = requests.length;
+assert.equal(optional.columnAvailable({ key: 'judge' }), true);
+for (const available of [undefined, false]) {
+  optional.manifest.news_available = available;
+  assert.equal(optional.columnAvailable({ key: 'in_news' }), false);
+  assert.equal((await optional.loadNews()).size, 0);
+  assert.equal(requests.length, beforeNews);
+}
+optional.manifest.news_available = true;
+assert.equal(optional.columnAvailable({ key: 'in_news' }), true);
+await optional.loadNews();
+assert.deepEqual(requests.slice(beforeNews), ['./data/news.parquet']);
 console.log('Tentative viewer on-demand text checks passed.');
