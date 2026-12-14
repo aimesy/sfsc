@@ -3,15 +3,18 @@
 | Metric | Count |
 |---|---:|
 | Tentative rulings | 387,852 |
-| Case records | 1,458,022 |
-| Documents indexed | 6,534,045 |
-| Documents archived | 94,862 |
-| Docket entries | 28,265,243 |
-| Archive size | 83,108 MB |
 | Latest tentative ruling | 2026-12-15 |
+| Case records | 1,458,022 |
+| Docket entries | 28,265,243 |
+| Documents indexed | 6,534,045 |
+| Documents in the compatibility index | 94,862 |
+| Size of those documents | 87.14 GB |
 
-The latest tentative ruling is dated by its hearing.
-Case records come only from the deployed
-`archive/case-directory/manifest.json`. `data/case-table-stats.json`
-supplies document and docket-entry totals. Compatibility aggregates come from
-`archive/cases-index.ndjson` and `archive/document-index.ndjson`.
+| Full PDF archive | [Measured 2026-11-09](https://amyc.us/assets/sfsc-archive.json) |
+|---|---:|
+| Documents archived | 6,126,494 |
+| Archive size | 6,073,195,931,136 bytes (6.07 TB) |
+
+Rulings are dated by hearing. Case records come from `archive/case-directory/manifest.json`.
+The indexed total counts documents listed in court dockets. The compatibility
+index (`archive/document-index.ndjson`) covers only part of the PDF archive.

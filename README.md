@@ -6,18 +6,21 @@
 | Metric | Count |
 |---|---:|
 | Tentative rulings | 387,852 |
-| Case records | 1,458,022 |
-| Documents indexed | 6,534,045 |
-| Documents archived | 94,862 |
-| Docket entries | 28,265,243 |
-| Archive size | 83,108 MB |
 | Latest tentative ruling | 2026-12-15 |
+| Case records | 1,458,022 |
+| Docket entries | 28,265,243 |
+| Documents indexed | 6,534,045 |
+| Documents in the compatibility index | 94,862 |
+| Size of those documents | 87.14 GB |
 
-The latest tentative ruling is dated by its hearing.
-Case records come only from the deployed
-`archive/case-directory/manifest.json`. `data/case-table-stats.json`
-supplies document and docket-entry totals. Compatibility aggregates come from
-`archive/cases-index.ndjson` and `archive/document-index.ndjson`.
+| Full PDF archive | [Measured 2026-11-09](https://amyc.us/assets/sfsc-archive.json) |
+|---|---:|
+| Documents archived | 6,126,494 |
+| Archive size | 6,073,195,931,136 bytes (6.07 TB) |
+
+Rulings are dated by hearing. Case records come from `archive/case-directory/manifest.json`.
+The indexed total counts documents listed in court dockets. The compatibility
+index (`archive/document-index.ndjson`) covers only part of the PDF archive.
 <!-- sfsc-live-counts:end -->
 
 This repository contains the public SFSC archive viewer.
@@ -31,6 +34,9 @@ attorneys, documents, calendars, payments, tentative rulings, and derived
 research fields. Availability varies by case and source. Derived tags,
 classifications, entity matches, and inferred outcomes are research aids and
 are not court findings.
+
+Shared tentative ruling links load the linked department's index and open the
+selected ruling. Opening a link leaves the reader's saved department list intact.
 
 SFSC is an independent public record archive. It is not affiliated with or
 operated by the San Francisco Superior Court.
@@ -79,12 +85,11 @@ fewer and reads OCR for at most 10 documents; a profile's figures and filings
 rollups cover its first 15 cases and 10 OCR texts; and a judge's department
 filter uses the department index (`data/location-cases.json`).
 
-The `criminal-statute-originals-2026-06-22` release is absent from GitHub as of
-October 3, 2026. Its PDF control is hidden; the citation and source metadata
-remain. Restore the release and verify the PDF through the data Worker before
-restoring the control. An existing PDF in `docs-2026-08-08` also returns 404
-through the Worker; check `SFSC_DATA_ACCESS` access to `aimesy/sfsc` before
-assuming that a successful deployment has verified document access.
+The `criminal-statute-originals-2026-06-22` release was still missing on
+December 14, 2026. The viewer shows the citation and source metadata for
+`73Vol1_Chapters.pdf`. Restore the release and verify the PDF through the data
+Worker before restoring its button.
+
 `robots.txt` in this repository is the site's robots policy, published as is.
 
 Workers static assets allow 20,000 files per version and 25 MiB per file.
@@ -104,7 +109,7 @@ document releases to the viewer. Its URLs mirror GitHub's:
 | `/master/<path>` | that file in `aimesy/sfsc-data` at `master`, cached for five minutes |
 | `/<commit>/<path>` | that file at that commit, cached for a year |
 | `/aimesy/sfsc-data/releases/download/<tag>/<name>.pdf` | a document released in `aimesy/sfsc-data` |
-| `/aimesy/sfsc/releases/download/<tag>/<name>.pdf` | a document released in this repository (a document without `release_repo`) |
+| `/aimesy/sfsc/releases/download/<tag>/<name>.pdf` | legacy alias for the same document in `aimesy/sfsc-data` |
 | `/history/<case JSON path>` | the last 20 commits that changed that case JSON, without e-mail addresses, cached for an hour |
 | `/ref` | the commit at `master` |
 | `/robots.txt` | disallows everything; every answer also carries `X-Robots-Tag: noindex` |
@@ -135,8 +140,7 @@ call, plus the release's asset list when it is not cached), a version history
 Secrets, in this repository's Actions secrets:
 
 - `SFSC_DATA_ACCESS`: a fine-grained GitHub token with read access to the
-  contents of `aimesy/sfsc-data` (and of this repository, for the documents
-  released here). The workflow stores it as the Worker secret `DATA_TOKEN`
+  contents of `aimesy/sfsc-data`. The workflow stores it as the Worker secret `DATA_TOKEN`
   and also uses it to check out the case directory.
 - `CLOUDFLARE_API_KEY`: a Cloudflare API token from the "Edit Cloudflare
   Workers" template, limited to the account and the `amyc.us` zone. The

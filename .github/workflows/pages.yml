@@ -157,12 +157,11 @@ jobs:
             exit 0
           fi
           if [ "$code" != 200 ]; then echo "::error::$base/master/data/manifest.json answered $code to ordinary browsing."; exit 1; fi
-          # One archived document from the aimesy/sfsc releases (CGC24617294).
-          # The Worker's token needs Contents read on aimesy/sfsc for these.
+          # Exercise a legacy URL. The Worker reads the PDF from sfsc-data.
           asset="aimesy/sfsc/releases/download/docs-2026-08-08/12ff77f31e066b60f6d1a212e4db19f156e17685930f4718f9dd96dd5d89dd16.pdf"
           code=$(get -r 0-1023 -H "Origin: $site" "$base/$asset")
           if [ "$code" != 206 ] && [ "$code" != 200 ]; then
-            echo "::warning::A document in the aimesy/sfsc releases answered $code: $(head -c 160 "$body" 2>/dev/null | tr -d '\r\n'). Documents released there stay unreadable until SFSC_DATA_ACCESS can read aimesy/sfsc."
+            echo "::warning::The legacy release URL returned HTTP $code. Check the corresponding PDF in aimesy/sfsc-data."
           fi
           echo "The Worker serves the data repository to the site and refuses other callers."
 
@@ -750,6 +749,7 @@ jobs:
           from scripts.live_count_metrics import (
               case_record_metrics,
               raw_case_index_rows_for_comparison,
+              render_archive_counts,
               render_case_records_row,
           )
 
@@ -845,23 +845,14 @@ jobs:
               )
           docket_entries = max(docket_entries, int(case_table_stats.get("docket_entries") or 0))
 
-          # "Documents indexed" is the docket-referenced document count: every
-          # document row known across all case dockets (max of the case-index
-          # n_documents sum and the compact case-table's document count). It is
-          # distinct from "Documents archived" below, which counts only documents
-          # whose bytes are actually captured. Keep this row in sync with the
-          # committed LIVE.md / README.md produced by update-readme.py.
+          # Docket references, compatibility index entries and full archive
+          # PDFs have different coverage. Each has its own source.
           documents_indexed = max(
               filings_referenced, int(case_table_stats.get("case_documents") or 0)
           )
 
-          # "Documents archived" counts documents actually captured into the
-          # archive (one byte-object per row in document-index.ndjson), NOT every
-          # document referenced in a docket. Dedupe by court DocID (falling back
-          # to content hash / asset name) so release re-shards never inflate it.
-          # This is the count consistent with the Archive size below.
           document_bytes = 0
-          documents_archived = 0
+          index_documents = 0
           seen_documents: set[str] = set()
           document_index = site / "archive" / "document-index.ndjson"
           if document_index.exists():
@@ -871,7 +862,6 @@ jobs:
                       if not line:
                           continue
                       row = json.loads(line)
-                      document_bytes += int(row.get("bytes_len") or row.get("bytes") or 0)
                       key = (
                           str(row.get("doc_id") or "").strip()
                           or str(row.get("sha256") or "").strip()
@@ -881,26 +871,30 @@ jobs:
                           continue
                       if key:
                           seen_documents.add(key)
-                      documents_archived += 1
+                      index_documents += 1
+                      document_bytes += int(row.get("bytes_len") or row.get("bytes") or 0)
 
-          archive_mb = round(document_bytes / (1024 * 1024))
+          index_rows = ""
+          if index_documents:
+              index_rows = (
+                  f"\n| Documents in the compatibility index | {index_documents:,} |"
+                  f"\n| Size of those documents | {document_bytes / 10**9:.2f} GB |"
+              )
           table = f"""## LIVE
 
           | Metric | Count |
           |---|---:|
           | Tentative rulings | {rulings:,} |
-          {render_case_records_row(case_records)}
-          | Documents indexed | {documents_indexed:,} |
-          | Documents archived | {documents_archived:,} |
-          | Docket entries | {docket_entries:,} |
-          | Archive size | {archive_mb:,} MB |
           | Latest tentative ruling | {latest} |
+          {render_case_records_row(case_records)}
+          | Docket entries | {docket_entries:,} |
+          | Documents indexed | {documents_indexed:,} |{index_rows}
 
-          The latest tentative ruling is dated by its hearing.
-          Case records come only from the deployed
-          `archive/case-directory/manifest.json`. `data/case-table-stats.json`
-          supplies document and docket-entry totals. Compatibility aggregates come from
-          `archive/cases-index.ndjson` and `archive/document-index.ndjson`.
+          {render_archive_counts()}
+
+          Rulings are dated by hearing. Case records come from `archive/case-directory/manifest.json`.
+          The indexed total counts documents listed in court dockets. The compatibility
+          index (`archive/document-index.ndjson`) covers only part of the PDF archive.
           """
           table = "\n".join(line[10:] if line.startswith("          ") else line for line in table.splitlines()) + "\n"
           live_block = f"{start}\n{table.rstrip()}\n{end}\n"
@@ -921,7 +915,7 @@ jobs:
               print(f"::warning::live stats: {warning}")
           print(
               f"live stats: {case_records:,} case records, {documents_indexed:,} documents indexed, "
-              f"{documents_archived:,} documents archived, "
+              f"{index_documents:,} documents in the compatibility index, "
               f"{docket_entries:,} docket entries; compatibility index: "
               f"{index_dockets:,}; case directory: "
               f"{case_directory_json_rows:,} full JSON rows, "

@@ -1,14 +1,24 @@
 #!/usr/bin/env python3
 """Regression check for the SFSC public live-count contract."""
 
+import json
+from pathlib import Path
+
 from live_count_metrics import (
     case_record_metrics,
     raw_case_index_rows_for_comparison,
+    render_archive_counts,
     render_case_records_row,
 )
 
 
 def main() -> None:
+    snapshot = json.loads(Path(__file__).with_name("sfsc-archive.json").read_text(encoding="utf-8"))
+    table_md = render_archive_counts()
+    assert f"Measured {snapshot['measuredAt'][:10]}" in table_md
+    assert f"| Documents archived | {snapshot['documents']:,} |" in table_md
+    assert f"| Archive size | {snapshot['bytes']:,} bytes (" in table_md
+
     directory = {
         "case_count": 1_012_384,
         "display_row_count": 1_205_055,
