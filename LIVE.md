@@ -2,15 +2,16 @@
 
 | Metric | Count |
 |---|---:|
-| Tentative rulings | 382,361 |
-| Case records | 1,446,257 |
-| Documents indexed | 4,082,942 |
-| Documents archived | 94,046 |
-| Docket entries | 9,092,102 |
-| Archive size | 81,582 MB |
-| Latest tentative ruling | 2026-08-24 |
+| Tentative rulings | 387,852 |
+| Case records | 1,458,022 |
+| Documents indexed | 6,534,045 |
+| Documents archived | 94,862 |
+| Docket entries | 28,265,243 |
+| Archive size | 83,108 MB |
+| Latest tentative ruling | 2026-12-15 |
 
-Case records come only from `archive/case-directory/manifest.json`.
-`data/case-table-stats.json` supplies normalized document and docket entry
-totals, not the case record headline. Compatibility aggregates come from
+The latest tentative ruling is dated by its hearing.
+Case records come only from the deployed
+`archive/case-directory/manifest.json`. `data/case-table-stats.json`
+supplies document and docket-entry totals. Compatibility aggregates come from
 `archive/cases-index.ndjson` and `archive/document-index.ndjson`.

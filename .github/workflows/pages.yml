@@ -1,9 +1,6 @@
 # The name is kept from the GitHub Pages era so anything that looks this
-# workflow up by name still finds it. aimesy/sfsc is private and GitHub Pages
-# cannot serve a private repository on this plan, so the slim site is now a
-# Cloudflare Worker with static assets on sfsc.amyc.us (site-worker/), and the
-# private data repository is read through the sfsc-data Worker
-# (worker/, README "Data Worker" and "Hosting").
+# workflow up by name still finds it. The public site runs on the sfsc
+# Cloudflare Worker. The archive is in the private sfsc-data repository.
 name: Deploy slim GitHub Pages site
 
 on:
@@ -749,6 +746,7 @@ jobs:
           import json
           from pathlib import Path
 
+          from scripts.refresh_readme import refresh
           from scripts.live_count_metrics import (
               case_record_metrics,
               raw_case_index_rows_for_comparison,
@@ -898,10 +896,10 @@ jobs:
           | Archive size | {archive_mb:,} MB |
           | Latest tentative ruling | {latest} |
 
+          The latest tentative ruling is dated by its hearing.
           Case records come only from the deployed
           `archive/case-directory/manifest.json`. `data/case-table-stats.json`
-          supplies normalized document and docket-entry totals, not the
-          case-record headline. Compatibility aggregates come from
+          supplies document and docket-entry totals. Compatibility aggregates come from
           `archive/cases-index.ndjson` and `archive/document-index.ndjson`.
           """
           table = "\n".join(line[10:] if line.startswith("          ") else line for line in table.splitlines()) + "\n"
@@ -918,6 +916,7 @@ jobs:
                       readme[:a] + live_block + "\n" + readme[b + len(end):].lstrip("\n"),
                       encoding="utf-8",
                   )
+          refresh(site, Path("_data_repo"))
           for warning in warnings:
               print(f"::warning::live stats: {warning}")
           print(
@@ -1023,3 +1022,23 @@ jobs:
           code=$(get "$base/robots.txt")
           if [ "$code" != 200 ] || ! grep -q 'Content-Signal: search=yes, ai-train=no' "$body"; then echo "::error::$base/robots.txt answered $code without the site policy."; exit 1; fi
           echo "The site serves the viewer, gives its data only to itself and the home page, and publishes robots.txt."
+      - name: Sync published coverage tables with the public repository
+        # An explicitly selected historical snapshot must never replace current totals.
+        if: >-
+          github.ref == 'refs/heads/master' &&
+          (!github.event.inputs.data_ref || github.event.inputs.data_ref == 'master') &&
+          (!github.event.client_payload.data_ref || github.event.client_payload.data_ref == 'master') &&
+          !github.event.client_payload.public_data_sha && !github.event.client_payload.data_sha
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$(git ls-remote origin refs/heads/master | cut -f1)" != "$(git rev-parse HEAD)" ]; then
+            echo "A newer product build will refresh the documentation."
+            exit 0
+          fi
+          cp _site/README.md _site/LIVE.md .
+          git add -- README.md LIVE.md
+          git diff --cached --quiet && exit 0
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m 'Refresh SFSC coverage from the published archive' -- README.md LIVE.md
+          git push origin HEAD:refs/heads/master
