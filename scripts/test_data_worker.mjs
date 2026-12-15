@@ -288,7 +288,7 @@ const TAGGED = `/aimesy/sfsc/releases/download/docs-2026-08-08/${NAME}`;
   for (const bad of [
     "/aimesy/sfsc/releases/download/docs-1/x.tar.zst", "/aimesy/sfsc/releases/download/docs-1/a/b.pdf", "/aimesy/sfsc/releases/download/docs-1/..pdf",
     "/aimesy/sfsc/releases/download/docs 1/x.pdf", "/aimesy/sfsc/releases/latest", "/aimesy/sfsc/releases/download//x.pdf",
-    "/aimesy/mfa-data/releases/download/t/x.pdf", "/aimesy/sfsc-ops/releases/download/t/x.pdf",
+    "/aimesy/example-data/releases/download/t/x.pdf", "/aimesy/sfsc-example/releases/download/t/x.pdf",
   ]) assert.equal(route(bad), null, `${bad} must be refused`);
 
   const { res, sent } = await gateway(`${TAGGED}?x=1`, { headers: { Origin: SITE, Range: "bytes=0-9" } });
