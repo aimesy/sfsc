@@ -7,9 +7,9 @@
 |---|---:|
 | Tentative rulings | 387,852 |
 | Latest tentative ruling | 2026-12-15 |
-| Case records | 1,458,086 |
-| Docket entries | 28,265,459 |
-| Documents indexed | 6,534,141 |
+| Case records | 1,458,119 |
+| Docket entries | 28,265,584 |
+| Documents indexed | 6,534,168 |
 | Documents in the compatibility index | 94,862 |
 | Size of those documents | 87.14 GB |
 
@@ -188,29 +188,29 @@ rate limiter fails on long paths.
 
 Civil, criminal, probate, family, and other case records grouped by case-number prefix and scan state. Completed means every listed public document has archived bytes; core means the essential document set is captured; partial means some document bytes are captured; docket only means docket or summary rows are captured but document bytes are not; docket complete means the public docket has no document bytes to capture. Indexed, discovered, no-match, and restricted rows are visible terminal, backlog, or access states, not hidden records.
 
-Across 1,587,906 known case-directory rows (1947 to 2026, plus unknown-year rows), 1,458,086 are captured case records, 0 are indexed or discovered backlog rows, and 129,820 are restricted or unavailable.
+Across 1,587,958 known case-directory rows (1947 to 2026, plus unknown-year rows), 1,458,119 are captured case records, 0 are indexed or discovered backlog rows, and 129,839 are restricted or unavailable.
 
 | Prefix | Range | Records | Completed | Core | Partial | Docket only | Docket complete | Indexed | Discovered | No match | Restricted |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| CGC | 1973 to 2026 | 444,001 | 242 | 2,227 | 7,534 | 252,942 | 172,071 | 0 | 0 | 0 | 8,985 |
+| CGC | 1973 to 2026 | 444,002 | 242 | 2,227 | 7,534 | 252,943 | 172,071 | 0 | 0 | 0 | 8,985 |
 | CRI | 1974 to 2026, plus unknown-year rows | 408,062 | 0 | 0 | 0 | 68,066 | 275,327 | 0 | 0 | 0 | 64,669 |
-| CSM | 1982 to 2026 | 188,504 | 5 | 0 | 3 | 53,923 | 134,339 | 0 | 0 | 0 | 234 |
-| CUD | 1979 to 2026 | 133,291 | 1 | 16 | 1 | 49,073 | 48,207 | 0 | 0 | 0 | 35,993 |
-| FDI | 1973 to 2026 | 103,718 | 0 | 0 | 0 | 4 | 99,022 | 0 | 0 | 0 | 4,692 |
-| FCS | 1974 to 2026 | 94,740 | 0 | 0 | 0 | 0 | 94,507 | 0 | 0 | 0 | 233 |
+| CSM | 1982 to 2026 | 188,509 | 5 | 0 | 3 | 53,928 | 134,339 | 0 | 0 | 0 | 234 |
+| CUD | 1979 to 2026 | 133,311 | 1 | 16 | 1 | 49,075 | 48,207 | 0 | 0 | 0 | 36,011 |
+| FDI | 1973 to 2026 | 103,732 | 0 | 0 | 0 | 4 | 99,036 | 0 | 0 | 0 | 4,692 |
+| FCS | 1974 to 2026 | 94,741 | 0 | 0 | 0 | 0 | 94,508 | 0 | 0 | 0 | 233 |
 | PES | 1947 to 2026 | 46,833 | 26 | 0 | 4 | 19,933 | 22,730 | 0 | 0 | 0 | 4,140 |
-| FDV | 1980 to 2026 | 30,366 | 0 | 0 | 0 | 1 | 30,160 | 0 | 0 | 0 | 205 |
+| FDV | 1980 to 2026 | 30,367 | 0 | 0 | 0 | 1 | 30,161 | 0 | 0 | 0 | 205 |
 | CPF | 1951 to 2026 | 29,792 | 107 | 25 | 835 | 17,629 | 10,630 | 0 | 0 | 0 | 566 |
-| CNC | 1976 to 2026 | 25,869 | 105 | 17,964 | 0 | 2,458 | 5,175 | 0 | 0 | 0 | 167 |
-| PDW | 1990 to 2026 | 21,806 | 0 | 0 | 0 | 54 | 21,574 | 0 | 0 | 0 | 178 |
+| CNC | 1976 to 2026 | 25,871 | 105 | 17,964 | 0 | 2,459 | 5,176 | 0 | 0 | 0 | 167 |
+| PDW | 1990 to 2026 | 21,807 | 0 | 0 | 0 | 54 | 21,575 | 0 | 0 | 0 | 178 |
 | FSD | 1979 to 2026 | 15,844 | 0 | 0 | 0 | 0 | 15,824 | 0 | 0 | 0 | 20 |
-| PCN | 1947 to 2026 | 9,513 | 0 | 0 | 0 | 0 | 9,472 | 0 | 0 | 0 | 41 |
+| PCN | 1947 to 2026 | 9,515 | 0 | 0 | 0 | 0 | 9,473 | 0 | 0 | 0 | 42 |
 | PTR | 1959 to 2026 | 6,562 | 6 | 1 | 60 | 6,068 | 416 | 0 | 0 | 0 | 11 |
 | FMS | 1974 to 2026 | 5,199 | 0 | 0 | 0 | 0 | 3,545 | 0 | 0 | 0 | 1,654 |
-| APP | 1987 to 2026 | 5,043 | 0 | 0 | 0 | 3,259 | 1,774 | 0 | 0 | 0 | 10 |
+| APP | 1987 to 2026 | 5,045 | 0 | 0 | 0 | 3,261 | 1,774 | 0 | 0 | 0 | 10 |
 | CCH | 2001 to 2024 | 4,862 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4,862 |
 | PGN | 1962 to 2026 | 4,197 | 0 | 0 | 0 | 0 | 4,182 | 0 | 0 | 0 | 15 |
-| FPT | 1974 to 2026 | 3,877 | 0 | 0 | 0 | 0 | 740 | 0 | 0 | 0 | 3,137 |
+| FPT | 1974 to 2026 | 3,880 | 0 | 0 | 0 | 0 | 743 | 0 | 0 | 0 | 3,137 |
 | FLD | 1997 to 2026 | 2,824 | 0 | 0 | 0 | 0 | 2,824 | 0 | 0 | 0 | 0 |
 | DPO | 1991 to 2001 | 1,357 | 0 | 0 | 0 | 0 | 1,351 | 0 | 0 | 0 | 6 |
 | ALM | 1987 to 2002 | 898 | 0 | 0 | 0 | 64 | 833 | 0 | 0 | 0 | 1 |
@@ -223,11 +223,11 @@ Across 1,587,906 known case-directory rows (1947 to 2026, plus unknown-year rows
 | PMH | 2014 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 |
 
 <details>
-<summary><strong>CGC</strong> | 444,001 records | 1973 to 2026 | 435,016 captured</summary>
+<summary><strong>CGC</strong> | 444,002 records | 1973 to 2026 | 435,017 captured</summary>
 
 | Filing year | Records | Completed | Core | Partial | Docket only | Docket complete | Indexed | Discovered | No match | Restricted |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 2026 | 8,572 | 1 | 46 | 22 | 8,485 | 16 | 0 | 0 | 0 | 2 |
+| 2026 | 8,573 | 1 | 46 | 22 | 8,486 | 16 | 0 | 0 | 0 | 2 |
 | 2025 | 11,564 | 9 | 198 | 191 | 11,133 | 1 | 0 | 0 | 0 | 32 |
 | 2024 | 9,835 | 24 | 283 | 398 | 9,100 | 1 | 0 | 0 | 0 | 29 |
 | 2023 | 7,688 | 43 | 230 | 408 | 6,968 | 1 | 0 | 0 | 0 | 38 |
@@ -345,11 +345,11 @@ Across 1,587,906 known case-directory rows (1947 to 2026, plus unknown-year rows
 </details>
 
 <details>
-<summary><strong>CSM</strong> | 188,504 records | 1982 to 2026 | 188,270 captured</summary>
+<summary><strong>CSM</strong> | 188,509 records | 1982 to 2026 | 188,275 captured</summary>
 
 | Filing year | Records | Completed | Core | Partial | Docket only | Docket complete | Indexed | Discovered | No match | Restricted |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 2026 | 1,558 | 0 | 0 | 0 | 1,547 | 11 | 0 | 0 | 0 | 0 |
+| 2026 | 1,563 | 0 | 0 | 0 | 1,552 | 11 | 0 | 0 | 0 | 0 |
 | 2025 | 1,642 | 0 | 0 | 0 | 1,633 | 0 | 0 | 0 | 0 | 9 |
 | 2024 | 1,529 | 0 | 0 | 0 | 1,522 | 0 | 0 | 0 | 0 | 7 |
 | 2023 | 1,345 | 0 | 0 | 0 | 1,337 | 0 | 0 | 0 | 0 | 8 |
@@ -397,11 +397,11 @@ Across 1,587,906 known case-directory rows (1947 to 2026, plus unknown-year rows
 </details>
 
 <details>
-<summary><strong>CUD</strong> | 133,291 records | 1979 to 2026 | 97,298 captured</summary>
+<summary><strong>CUD</strong> | 133,311 records | 1979 to 2026 | 97,300 captured</summary>
 
 | Filing year | Records | Completed | Core | Partial | Docket only | Docket complete | Indexed | Discovered | No match | Restricted |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 2026 | 3,420 | 0 | 13 | 0 | 557 | 686 | 0 | 0 | 0 | 2,164 |
+| 2026 | 3,440 | 0 | 13 | 0 | 559 | 686 | 0 | 0 | 0 | 2,182 |
 | 2025 | 3,654 | 0 | 1 | 0 | 662 | 1,454 | 0 | 0 | 0 | 1,537 |
 | 2024 | 3,346 | 0 | 0 | 0 | 675 | 0 | 0 | 0 | 0 | 2,671 |
 | 2023 | 2,995 | 1 | 2 | 0 | 766 | 0 | 0 | 0 | 0 | 2,226 |
@@ -446,11 +446,11 @@ Across 1,587,906 known case-directory rows (1947 to 2026, plus unknown-year rows
 </details>
 
 <details>
-<summary><strong>FDI</strong> | 103,718 records | 1973 to 2026 | 99,026 captured</summary>
+<summary><strong>FDI</strong> | 103,732 records | 1973 to 2026 | 99,040 captured</summary>
 
 | Filing year | Records | Completed | Core | Partial | Docket only | Docket complete | Indexed | Discovered | No match | Restricted |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 2026 | 1,496 | 0 | 0 | 0 | 0 | 1,481 | 0 | 0 | 0 | 15 |
+| 2026 | 1,510 | 0 | 0 | 0 | 0 | 1,495 | 0 | 0 | 0 | 15 |
 | 2025 | 1,636 | 0 | 0 | 0 | 0 | 1,635 | 0 | 0 | 0 | 1 |
 | 2024 | 1,700 | 0 | 0 | 0 | 0 | 1,700 | 0 | 0 | 0 | 0 |
 | 2023 | 1,614 | 0 | 0 | 0 | 0 | 1,614 | 0 | 0 | 0 | 0 |
@@ -507,11 +507,11 @@ Across 1,587,906 known case-directory rows (1947 to 2026, plus unknown-year rows
 </details>
 
 <details>
-<summary><strong>FCS</strong> | 94,740 records | 1974 to 2026 | 94,507 captured</summary>
+<summary><strong>FCS</strong> | 94,741 records | 1974 to 2026 | 94,508 captured</summary>
 
 | Filing year | Records | Completed | Core | Partial | Docket only | Docket complete | Indexed | Discovered | No match | Restricted |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 2026 | 420 | 0 | 0 | 0 | 0 | 420 | 0 | 0 | 0 | 0 |
+| 2026 | 421 | 0 | 0 | 0 | 0 | 421 | 0 | 0 | 0 | 0 |
 | 2025 | 514 | 0 | 0 | 0 | 0 | 513 | 0 | 0 | 0 | 1 |
 | 2024 | 528 | 0 | 0 | 0 | 0 | 528 | 0 | 0 | 0 | 0 |
 | 2023 | 561 | 0 | 0 | 0 | 0 | 560 | 0 | 0 | 0 | 1 |
@@ -643,11 +643,11 @@ Across 1,587,906 known case-directory rows (1947 to 2026, plus unknown-year rows
 </details>
 
 <details>
-<summary><strong>FDV</strong> | 30,366 records | 1980 to 2026 | 30,161 captured</summary>
+<summary><strong>FDV</strong> | 30,367 records | 1980 to 2026 | 30,162 captured</summary>
 
 | Filing year | Records | Completed | Core | Partial | Docket only | Docket complete | Indexed | Discovered | No match | Restricted |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 2026 | 709 | 0 | 0 | 0 | 0 | 709 | 0 | 0 | 0 | 0 |
+| 2026 | 710 | 0 | 0 | 0 | 0 | 710 | 0 | 0 | 0 | 0 |
 | 2025 | 759 | 0 | 0 | 0 | 0 | 753 | 0 | 0 | 0 | 6 |
 | 2024 | 772 | 0 | 0 | 0 | 0 | 772 | 0 | 0 | 0 | 0 |
 | 2023 | 683 | 0 | 0 | 0 | 0 | 677 | 0 | 0 | 0 | 6 |
@@ -756,11 +756,11 @@ Across 1,587,906 known case-directory rows (1947 to 2026, plus unknown-year rows
 </details>
 
 <details>
-<summary><strong>CNC</strong> | 25,869 records | 1976 to 2026 | 25,702 captured</summary>
+<summary><strong>CNC</strong> | 25,871 records | 1976 to 2026 | 25,704 captured</summary>
 
 | Filing year | Records | Completed | Core | Partial | Docket only | Docket complete | Indexed | Discovered | No match | Restricted |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 2026 | 571 | 0 | 233 | 0 | 94 | 220 | 0 | 0 | 0 | 24 |
+| 2026 | 573 | 0 | 233 | 0 | 95 | 221 | 0 | 0 | 0 | 24 |
 | 2025 | 865 | 0 | 660 | 0 | 185 | 0 | 0 | 0 | 0 | 20 |
 | 2024 | 961 | 1 | 627 | 0 | 313 | 2 | 0 | 0 | 0 | 18 |
 | 2023 | 801 | 0 | 592 | 0 | 206 | 0 | 0 | 0 | 0 | 3 |
@@ -806,11 +806,11 @@ Across 1,587,906 known case-directory rows (1947 to 2026, plus unknown-year rows
 </details>
 
 <details>
-<summary><strong>PDW</strong> | 21,806 records | 1990 to 2026 | 21,628 captured</summary>
+<summary><strong>PDW</strong> | 21,807 records | 1990 to 2026 | 21,629 captured</summary>
 
 | Filing year | Records | Completed | Core | Partial | Docket only | Docket complete | Indexed | Discovered | No match | Restricted |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 2026 | 547 | 0 | 0 | 0 | 2 | 544 | 0 | 0 | 0 | 1 |
+| 2026 | 548 | 0 | 0 | 0 | 2 | 545 | 0 | 0 | 0 | 1 |
 | 2025 | 500 | 0 | 0 | 0 | 3 | 497 | 0 | 0 | 0 | 0 |
 | 2024 | 549 | 0 | 0 | 0 | 4 | 545 | 0 | 0 | 0 | 0 |
 | 2023 | 555 | 0 | 0 | 0 | 4 | 551 | 0 | 0 | 0 | 0 |
@@ -904,11 +904,11 @@ Across 1,587,906 known case-directory rows (1947 to 2026, plus unknown-year rows
 </details>
 
 <details>
-<summary><strong>PCN</strong> | 9,513 records | 1947 to 2026 | 9,472 captured</summary>
+<summary><strong>PCN</strong> | 9,515 records | 1947 to 2026 | 9,473 captured</summary>
 
 | Filing year | Records | Completed | Core | Partial | Docket only | Docket complete | Indexed | Discovered | No match | Restricted |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 2026 | 101 | 0 | 0 | 0 | 0 | 101 | 0 | 0 | 0 | 0 |
+| 2026 | 103 | 0 | 0 | 0 | 0 | 102 | 0 | 0 | 0 | 1 |
 | 2025 | 103 | 0 | 0 | 0 | 0 | 103 | 0 | 0 | 0 | 0 |
 | 2024 | 111 | 0 | 0 | 0 | 0 | 110 | 0 | 0 | 0 | 1 |
 | 2023 | 96 | 0 | 0 | 0 | 0 | 96 | 0 | 0 | 0 | 0 |
@@ -1085,11 +1085,11 @@ Across 1,587,906 known case-directory rows (1947 to 2026, plus unknown-year rows
 </details>
 
 <details>
-<summary><strong>APP</strong> | 5,043 records | 1987 to 2026 | 5,033 captured</summary>
+<summary><strong>APP</strong> | 5,045 records | 1987 to 2026 | 5,035 captured</summary>
 
 | Filing year | Records | Completed | Core | Partial | Docket only | Docket complete | Indexed | Discovered | No match | Restricted |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 2026 | 92 | 0 | 0 | 0 | 91 | 1 | 0 | 0 | 0 | 0 |
+| 2026 | 94 | 0 | 0 | 0 | 93 | 1 | 0 | 0 | 0 | 0 |
 | 2025 | 69 | 0 | 0 | 0 | 67 | 0 | 0 | 0 | 0 | 2 |
 | 2024 | 125 | 0 | 0 | 0 | 125 | 0 | 0 | 0 | 0 | 0 |
 | 2023 | 20 | 0 | 0 | 0 | 20 | 0 | 0 | 0 | 0 | 0 |
@@ -1213,11 +1213,11 @@ Across 1,587,906 known case-directory rows (1947 to 2026, plus unknown-year rows
 </details>
 
 <details>
-<summary><strong>FPT</strong> | 3,877 records | 1974 to 2026 | 740 captured</summary>
+<summary><strong>FPT</strong> | 3,880 records | 1974 to 2026 | 743 captured</summary>
 
 | Filing year | Records | Completed | Core | Partial | Docket only | Docket complete | Indexed | Discovered | No match | Restricted |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 2026 | 204 | 0 | 0 | 0 | 0 | 203 | 0 | 0 | 0 | 1 |
+| 2026 | 207 | 0 | 0 | 0 | 0 | 206 | 0 | 0 | 0 | 1 |
 | 2025 | 212 | 0 | 0 | 0 | 0 | 204 | 0 | 0 | 0 | 8 |
 | 2024 | 165 | 0 | 0 | 0 | 0 | 159 | 0 | 0 | 0 | 6 |
 | 2023 | 170 | 0 | 0 | 0 | 0 | 159 | 0 | 0 | 0 | 11 |
