@@ -7,9 +7,9 @@
 |---|---:|
 | Tentative rulings | 387,852 |
 | Latest tentative ruling | 2026-12-15 |
-| Case records | 1,458,182 |
-| Docket entries | 28,266,741 |
-| Documents indexed | 6,534,806 |
+| Case records | 1,458,185 |
+| Docket entries | 28,267,618 |
+| Documents indexed | 6,535,346 |
 | Documents in the compatibility index | 94,862 |
 | Size of those documents | 87.14 GB |
 
@@ -188,14 +188,14 @@ rate limiter fails on long paths.
 
 Civil, criminal, probate, family, and other case records grouped by case-number prefix and scan state. Completed means every listed public document has archived bytes; core means the essential document set is captured; partial means some document bytes are captured; docket only means docket or summary rows are captured but document bytes are not; docket complete means the public docket has no document bytes to capture. Indexed, discovered, no-match, and restricted rows are visible terminal, backlog, or access states, not hidden records.
 
-Across 1,588,051 known case-directory rows (1947 to 2026, plus unknown-year rows), 1,458,182 are captured case records, 0 are indexed or discovered backlog rows, and 129,869 are restricted or unavailable.
+Across 1,588,051 known case-directory rows (1947 to 2026, plus unknown-year rows), 1,458,185 are captured case records, 0 are indexed or discovered backlog rows, and 129,866 are restricted or unavailable.
 
 | Prefix | Range | Records | Completed | Core | Partial | Docket only | Docket complete | Indexed | Discovered | No match | Restricted |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | CGC | 1973 to 2026 | 444,004 | 242 | 2,227 | 7,534 | 252,945 | 172,071 | 0 | 0 | 0 | 8,985 |
 | CRI | 1974 to 2026, plus unknown-year rows | 408,062 | 0 | 0 | 0 | 68,066 | 275,327 | 0 | 0 | 0 | 64,669 |
 | CSM | 1982 to 2026 | 188,524 | 5 | 0 | 3 | 53,943 | 134,339 | 0 | 0 | 0 | 234 |
-| CUD | 1979 to 2026 | 133,346 | 1 | 16 | 1 | 49,077 | 48,207 | 0 | 0 | 0 | 36,044 |
+| CUD | 1979 to 2026 | 133,346 | 1 | 16 | 1 | 49,079 | 48,207 | 0 | 0 | 0 | 36,042 |
 | FDI | 1973 to 2026 | 103,738 | 0 | 0 | 0 | 4 | 99,043 | 0 | 0 | 0 | 4,691 |
 | FCS | 1974 to 2026 | 94,744 | 0 | 0 | 0 | 0 | 94,511 | 0 | 0 | 0 | 233 |
 | PES | 1947 to 2026 | 46,835 | 26 | 0 | 4 | 19,935 | 22,730 | 0 | 0 | 0 | 4,140 |
@@ -210,7 +210,7 @@ Across 1,588,051 known case-directory rows (1947 to 2026, plus unknown-year rows
 | APP | 1987 to 2026 | 5,045 | 0 | 0 | 0 | 3,261 | 1,774 | 0 | 0 | 0 | 10 |
 | CCH | 2001 to 2024 | 4,862 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4,862 |
 | PGN | 1962 to 2026 | 4,199 | 0 | 0 | 0 | 0 | 4,184 | 0 | 0 | 0 | 15 |
-| FPT | 1974 to 2026 | 3,884 | 0 | 0 | 0 | 0 | 747 | 0 | 0 | 0 | 3,137 |
+| FPT | 1974 to 2026 | 3,884 | 0 | 0 | 0 | 0 | 748 | 0 | 0 | 0 | 3,136 |
 | FLD | 1997 to 2026 | 2,827 | 0 | 0 | 0 | 0 | 2,827 | 0 | 0 | 0 | 0 |
 | DPO | 1991 to 2001 | 1,357 | 0 | 0 | 0 | 0 | 1,351 | 0 | 0 | 0 | 6 |
 | ALM | 1987 to 2002 | 898 | 0 | 0 | 0 | 64 | 833 | 0 | 0 | 0 | 1 |
@@ -397,11 +397,11 @@ Across 1,588,051 known case-directory rows (1947 to 2026, plus unknown-year rows
 </details>
 
 <details>
-<summary><strong>CUD</strong> | 133,346 records | 1979 to 2026 | 97,302 captured</summary>
+<summary><strong>CUD</strong> | 133,346 records | 1979 to 2026 | 97,304 captured</summary>
 
 | Filing year | Records | Completed | Core | Partial | Docket only | Docket complete | Indexed | Discovered | No match | Restricted |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 2026 | 3,475 | 0 | 13 | 0 | 561 | 686 | 0 | 0 | 0 | 2,215 |
+| 2026 | 3,475 | 0 | 13 | 0 | 563 | 686 | 0 | 0 | 0 | 2,213 |
 | 2025 | 3,654 | 0 | 1 | 0 | 662 | 1,454 | 0 | 0 | 0 | 1,537 |
 | 2024 | 3,346 | 0 | 0 | 0 | 675 | 0 | 0 | 0 | 0 | 2,671 |
 | 2023 | 2,995 | 1 | 2 | 0 | 766 | 0 | 0 | 0 | 0 | 2,226 |
@@ -1213,11 +1213,11 @@ Across 1,588,051 known case-directory rows (1947 to 2026, plus unknown-year rows
 </details>
 
 <details>
-<summary><strong>FPT</strong> | 3,884 records | 1974 to 2026 | 747 captured</summary>
+<summary><strong>FPT</strong> | 3,884 records | 1974 to 2026 | 748 captured</summary>
 
 | Filing year | Records | Completed | Core | Partial | Docket only | Docket complete | Indexed | Discovered | No match | Restricted |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 2026 | 211 | 0 | 0 | 0 | 0 | 210 | 0 | 0 | 0 | 1 |
+| 2026 | 211 | 0 | 0 | 0 | 0 | 211 | 0 | 0 | 0 | 0 |
 | 2025 | 212 | 0 | 0 | 0 | 0 | 204 | 0 | 0 | 0 | 8 |
 | 2024 | 165 | 0 | 0 | 0 | 0 | 159 | 0 | 0 | 0 | 6 |
 | 2023 | 170 | 0 | 0 | 0 | 0 | 159 | 0 | 0 | 0 | 11 |
