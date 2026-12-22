@@ -8,8 +8,8 @@
 | Tentative rulings | 387,852 |
 | Latest tentative ruling | 2026-12-15 |
 | Case records | 1,458,185 |
-| Docket entries | 28,267,618 |
-| Documents indexed | 6,535,346 |
+| Docket entries | 28,268,049 |
+| Documents indexed | 6,535,614 |
 | Documents in the compatibility index | 94,862 |
 | Size of those documents | 87.14 GB |
 
